@@ -343,24 +343,55 @@ function cleanAttachment(a) {
   const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
   const url = String(a.url || '')
   if (!url.startsWith(base) || url.length > 500) return null
-  return { kind: a.kind, url, fileName: clean(a.name, 120) || 'file', signature: clean(a.signature, 400) }
+  const an = a.analysis || {}
+  return {
+    kind: a.kind, url, fileName: clean(a.name, 120) || 'file', signature: clean(a.signature, 400),
+    person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
+    highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean).slice(0, 4),
+  }
 }
 
-function fileMessage({ file, name, contact }) {
-  const sign = file.signature || '[your name]'
-  const firstLine = sign.split('\n')[0]
+// A short cover letter for each company: its name, its type, why it fits, and the points from the file
+// "schools" -> "a school", "oil and gas" -> "an oil and gas company"
+const COMPANY_WORDS = /^(logistics|oil and gas|construction and contracting|manpower and recruitment|printing and signage|furniture and interiors|event companies|rent a car)$/
+function oneOf(type) {
+  const t = String(type || '').toLowerCase().trim()
+  if (!t || /^(business|businesses|office|offices|company office)$/.test(t)) return null
+  let one = t === 'rent a car' ? 'car rental company' : t === 'event companies' ? 'event company' : t === 'car businesses' ? 'car business'
+    : COMPANY_WORDS.test(t) ? `${t} company` : t.endsWith('ies') ? t.slice(0, -3) + 'y' : t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t
+  one = one.replace("men's barber", "men's barber shop")
+  return `${/^[aeiou]/.test(one) ? 'an' : 'a'} ${one}`
+}
+// lower-case the first letter only when it is a normal word (keeps IT, CCTV, HSE)
+const lowFirst = (t) => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t
+
+// A short cover letter for each company: its name, its type, why it fits, and the points from the file
+function fileMessage({ file, name, contact, type, why }) {
+  const sign = file.signature || file.person || '[your name]'
+  const who = file.person || sign.split('\n')[0]
   const dear = contact === 'HR' ? 'Dear Hiring Team' : contact === 'General manager' ? 'Dear General Manager' : contact === 'Administrator' ? 'Dear Administrator' : 'Dear Sir or Madam'
+  const kindOf = oneOf(type)
+  const reason = lowFirst(String(why || '').replace(/\.$/, '').replace(/^(needs|hires)\s+/i, '').trim())
+  const points = file.highlights.length ? `\n${file.highlights.map((h) => `- ${h.replace(/\.$/, '')}`).join('\n')}` : ''
+  const head = file.headline ? lowFirst(file.headline.replace(/^an? /i, '')) : ''
   if (file.kind === 'resume') {
+    const fit = kindOf && reason
+      ? `As ${kindOf}, ${name} needs ${reason}, and my background matches this well.`
+      : `I believe my background can add real value to ${name}.`
     return {
-      subject: `Application for a suitable position, ${firstLine}`,
-      body: `${dear},\n\nGood day. I would like to be considered for any suitable position at ${name}, now or in the future.\n\nPlease find my CV here:\n${file.url}\n\nI would be glad to meet or speak at a time that suits you.\n\nBest regards,\n${sign}`,
-      short: `Good day. I would like to apply for any suitable position at ${name}. My CV:\n${file.url}\n\n${firstLine}`,
+      subject: `Application to ${name}${file.headline ? `: ${file.headline}` : ''}, ${who}`.slice(0, 190),
+      body: `${dear},\n\nGood day. My name is ${who}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. I am writing to apply for any suitable position at ${name}, now or in the future.\n\n${fit}${points ? `\n\nIn brief:${points}` : ''}\n\nMy full CV is here:\n${file.url}\n\nI would be glad to meet or speak at a time that suits you. Thank you for your time.\n\nBest regards,\n${sign}`,
+      short: `Good day. I am ${who}${head ? `, ${head}` : ''}. I would like to apply for any suitable position at ${name}. My CV:\n${file.url}\n\n${who}`,
     }
   }
+  const company = file.person || sign.split('\n')[0]
+  const fit = kindOf && reason
+    ? `As ${kindOf}, ${name} relies on ${reason}, and this is exactly what we provide.`
+    : `We believe our services can support ${name}.`
   return {
-    subject: `Company profile, ${firstLine}`,
-    body: `${dear},\n\nGood day. Please find our company profile for ${name} here:\n${file.url}\n\nIt shows our services and past work. We would welcome a short meeting to see how we can support your team.\n\nBest regards,\n${sign}`,
-    short: `Good day. Here is our company profile for ${name}:\n${file.url}\n\n${firstLine}`,
+    subject: `${company} for ${name}${file.niche ? `: ${file.niche}` : ''}`.slice(0, 190),
+    body: `${dear},\n\nGood day. We are ${company}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. ${fit}${points ? `\n\nWhat we offer:${points}` : ''}\n\nOur full company profile is here:\n${file.url}\n\nWe would welcome a short meeting to see how we can support your team.\n\nBest regards,\n${sign}`,
+    short: `Good day. We are ${company}. ${fit} Our company profile:\n${file.url}\n\n${sign.split('\n')[0]}`,
   }
 }
 
@@ -480,7 +511,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     if (!channel) continue
     if (file) {
       // Resume or company portfolio: one email (or WhatsApp if no email) with the file link
-      const msg = fileMessage({ file, name, contact: b.contact })
+      const msg = fileMessage({ file, name, contact: b.contact, type: b.target || b.type, why: b.offer })
       const { error: fErr } = await supabase.from('outreach').insert({
         lead_id: lead.id, client_id: clientId, channel, language: 'en',
         subject: channel === 'email' ? msg.subject : null,

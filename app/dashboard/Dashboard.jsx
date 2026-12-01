@@ -2763,7 +2763,12 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     try {
       const r = await analyzeUpload(a)
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
-      else onChange({ ...a, analysis: { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets } })
+      else {
+        // sign with the name and contact from the file when nothing was typed
+        const sig = (a.signature || '').trim() || [r.person, r.phone, r.email].filter(Boolean).join('\n')
+        onChange({ ...a, signature: sig, analysis: { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
+          person: r.person, headline: r.headline, highlights: r.highlights || [] } })
+      }
     } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
     setAnalyzing(false)
   }
@@ -2772,7 +2777,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   const setTargets = (list) => onChange({ ...attachment, analysis: { ...(an || {}), targets: list } })
   const cap = (t) => t[0].toUpperCase() + t.slice(1)
   function startSearch() {
-    const types = targets.map((t) => `${t.type}=${cleanWhy(t.why) || (attachment.kind === 'resume' ? 'Could hire for this field' : 'Could buy these services')}`).join('; ')
+    const types = targets.map((t) => `${t.type}=${cleanWhy(t.why) || (attachment.kind === 'resume' ? 'people with this experience' : 'these services')}`).join('; ')
     onPick(`find customers for my ${attachment.kind} near ${area} +${km} km per: ${per} types: ${types}`)
   }
   const [kind, setKind] = useState(attachment?.kind || 'resume')
@@ -2859,6 +2864,13 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
             : <>
                 <p><strong>Niche: {an.niche}</strong></p>
                 {an.summary && <p className="sub">{an.summary}</p>}
+                {(an.person || an.headline) && <p className="sub">{attachment.kind === 'resume' ? 'Candidate' : 'Company'}: <strong>{an.person || 'name not found, add it in the signature'}</strong>{an.headline ? `, ${an.headline}` : ''}</p>}
+                {an.highlights?.length > 0 && (
+                  <>
+                    <p className="sub">Points each email will mention:</p>
+                    <ul className="highlight-list">{an.highlights.map((h) => <li key={h} className="sub">{h}</li>)}</ul>
+                  </>
+                )}
                 <p className="sub">{attachment.kind === 'resume' ? 'Companies that could hire you' : 'Companies that could buy from you'} (checked by {an.how === 'AI' ? 'AI' : 'keywords'}). Remove or add before searching:</p>
               </>}
           {targets.length > 0 && (
