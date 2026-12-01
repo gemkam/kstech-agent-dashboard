@@ -52,7 +52,7 @@ export default async function DashboardPage({ searchParams }) {
       .order('created_at', { ascending: false }),
     supabase
       .from('outreach')
-      .select('id, lead_id, channel, language, subject, message_sent, message_draft, status, sent_at, replied_at, reviewed_at, created_at')
+      .select('*') // all columns, so attachment_name shows once it exists
       .eq('client_id', client.id)
       .order('created_at', { ascending: false }),
     supabase

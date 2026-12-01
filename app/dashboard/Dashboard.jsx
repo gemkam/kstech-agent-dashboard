@@ -14,6 +14,8 @@ import {
   signOut,
   reviewOutreach,
   markSent,
+  sendEmailNow,
+  mailReady,
   startAgentRun,
   finishAgentRun,
   demoAction,
@@ -2141,10 +2143,26 @@ function whatsappLink(lead, o) {
   return `https://wa.me/${num}?text=${encodeURIComponent(o.message_draft || '')}`
 }
 
+// Asked once per page: can the dashboard send by itself from its Gmail?
+let mailReadyPromise = null
+function useMailReady(isAdmin) {
+  const [r, setR] = useState(null)
+  useEffect(() => {
+    if (!isAdmin) return
+    mailReadyPromise ||= mailReady().catch(() => ({ ready: false }))
+    let live = true
+    mailReadyPromise.then((x) => { if (live) setR(x) })
+    return () => { live = false }
+  }, [isAdmin])
+  return r
+}
+
 function ApprovedRow({ o, lead, isAdmin }) {
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState('')
   const [opened, setOpened] = useState(false)
+  const mail = useMailReady(isAdmin)
+  const direct = isAdmin && mail?.ready && o.channel === 'email' && lead?.email
 
   function done(fn) {
     setError('')
@@ -2159,12 +2177,17 @@ function ApprovedRow({ o, lead, isAdmin }) {
       <span className="approved-info">
         <span className="biz">{lead?.business_name || 'Lead'}</span>
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
+        {o.attachment_name && <span className="sub">Attached: {o.attachment_name}{direct && mail?.from ? `, sent from ${mail.from}` : ''}</span>}
       </span>
       <span className="approved-actions">
         {o.channel === 'whatsapp' && (lead?.whatsapp || lead?.phone) ? (
           <a className="btn btn-quiet" href={whatsappLink(lead, o)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
             Send on WhatsApp{o.language === 'ur' ? ' (Urdu)' : ''}
           </a>
+        ) : direct ? (
+          <button className="btn btn-primary" disabled={pending} onClick={() => done(sendEmailNow)}>
+            {pending ? 'Sending...' : `Send now${o.attachment_name ? ' with file' : ''}`}
+          </button>
         ) : lead?.email ? (
           <a className="btn btn-quiet" href={mailtoLink(lead, o)} onClick={() => setOpened(true)}>
             Send from my email
@@ -2172,10 +2195,12 @@ function ApprovedRow({ o, lead, isAdmin }) {
         ) : (
           <span className="sub">No {o.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'} for this lead</span>
         )}
-        <button className={opened ? 'btn btn-primary' : 'btn btn-plain'} disabled={pending}
-          onClick={() => done(isAdmin ? markSent : clientMarkSent)}>
-          {pending ? 'Saving...' : "I've sent it"}
-        </button>
+        {!direct && (
+          <button className={opened ? 'btn btn-primary' : 'btn btn-plain'} disabled={pending}
+            onClick={() => done(isAdmin ? markSent : clientMarkSent)}>
+            {pending ? 'Saving...' : "I've sent it"}
+          </button>
+        )}
       </span>
       {error && <span className="error">{error}</span>}
     </li>
@@ -2920,7 +2945,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           onChange={(e) => setSignature(e.target.value)}
           onBlur={() => { if (attachment && attachment.signature !== signature) onChange({ ...attachment, signature }) }} />
       </label>
-      {attachment && <p className="sub">Emails carry a download link to the file. To attach the file itself too, add it in your mail app before sending.</p>}
+      {attachment && <p className="sub">The file is attached to each email. After you approve, tap Send now and it goes from your Gmail by itself.</p>}
       {msg && <p className={/fail|not set up|bigger|Use a/.test(msg) ? 'error' : 'ok'} role="status">{msg}</p>}
     </div>
   )

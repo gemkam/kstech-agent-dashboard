@@ -85,6 +85,50 @@ export async function markSent({ id }) {
   return { ok: true }
 }
 
+// Is the dashboard's own Gmail sending switched on? (GMAIL_USER and GMAIL_APP_PASSWORD in Vercel)
+export async function mailReady() {
+  return { ready: Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD), from: process.env.GMAIL_USER || null }
+}
+
+// Admin: send an approved email straight from the dashboard's Gmail, with its file attached, then record it as sent
+export async function sendEmailNow({ id }) {
+  const user = process.env.GMAIL_USER, pass = process.env.GMAIL_APP_PASSWORD
+  if (!user || !pass) return { error: 'Email sending is not set up yet (GMAIL_USER and GMAIL_APP_PASSWORD in Vercel).' }
+  const supabase = createClient()
+  const { data: { user: me } } = await supabase.auth.getUser()
+  const { data: prof } = me ? await supabase.from('profiles').select('role').eq('user_id', me.id).single() : { data: null }
+  if (prof?.role !== 'admin') return { error: 'Only admins can send emails.' }
+  const { data: o, error } = await supabase.from('outreach').select('*, leads(business_name, email, do_not_contact)').eq('id', id).single()
+  if (error || !o) return { error: 'Email not found.' }
+  if (o.status !== 'approved') return { error: o.status === 'sent' ? 'Already sent.' : 'Approve this email first.' }
+  if (o.channel !== 'email') return { error: 'This one is a WhatsApp message.' }
+  const to = o.leads?.email
+  if (!to) return { error: 'This lead has no email address.' }
+  if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
+
+  const attachments = []
+  if (o.attachment_url) {
+    const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
+    if (!String(o.attachment_url).startsWith(base)) return { error: 'The attached file is not from this dashboard.' }
+    const res = await fetch(o.attachment_url)
+    if (!res.ok) return { error: 'The attached file could not be opened. Upload it again.' }
+    attachments.push({ filename: o.attachment_name || 'attachment.pdf', content: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || undefined })
+  }
+  const nodemailer = (await import('nodemailer')).default
+  const transport = nodemailer.createTransport({ service: 'gmail', auth: { user, pass } })
+  // BCC (e.g. your partner) on company emails only, not on job applications
+  const bcc = o.file_kind !== 'resume' && process.env.MAIL_BCC ? process.env.MAIL_BCC : undefined
+  try {
+    await transport.sendMail({
+      from: o.sender_name ? { name: o.sender_name, address: user } : user,
+      to, bcc, subject: o.subject || '', text: o.message_draft || '', attachments,
+    })
+  } catch (e) {
+    return { error: `Gmail did not send it: ${String(e?.message || e).slice(0, 160)}` }
+  }
+  return markSent({ id })
+}
+
 // Client (or admin): after sending an approved email from their own mailbox, record it
 export async function clientMarkSent({ id }) {
   const supabase = createClient()
@@ -366,7 +410,7 @@ function oneOf(type) {
 const lowFirst = (t) => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t
 
 // A short cover letter for each company: its name, its type, why it fits, and the points from the file
-function fileMessage({ file, name, contact, type, why }) {
+function fileMessage({ file, name, contact, type, why, attached = true }) {
   const sign = file.signature || file.person || '[your name]'
   const who = file.person || sign.split('\n')[0]
   const dear = contact === 'HR' ? 'Dear Hiring Team' : contact === 'General manager' ? 'Dear General Manager' : contact === 'Administrator' ? 'Dear Administrator' : 'Dear Sir or Madam'
@@ -380,7 +424,7 @@ function fileMessage({ file, name, contact, type, why }) {
       : `I believe my background can add real value to ${name}.`
     return {
       subject: `Application to ${name}${file.headline ? `: ${file.headline}` : ''}, ${who}`.slice(0, 190),
-      body: `${dear},\n\nGood day. My name is ${who}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. I am writing to apply for any suitable position at ${name}, now or in the future.\n\n${fit}${points ? `\n\nIn brief:${points}` : ''}\n\nMy full CV is here:\n${file.url}\n\nI would be glad to meet or speak at a time that suits you. Thank you for your time.\n\nBest regards,\n${sign}`,
+      body: `${dear},\n\nGood day. My name is ${who}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. I am writing to apply for any suitable position at ${name}, now or in the future.\n\n${fit}${points ? `\n\nIn brief:${points}` : ''}\n\n${attached ? 'Please find my CV attached.' : `My full CV is here:\n${file.url}`}\n\nI would be glad to meet or speak at a time that suits you. Thank you for your time.\n\nBest regards,\n${sign}`,
       short: `Good day. I am ${who}${head ? `, ${head}` : ''}. I would like to apply for any suitable position at ${name}. My CV:\n${file.url}\n\n${who}`,
     }
   }
@@ -390,7 +434,7 @@ function fileMessage({ file, name, contact, type, why }) {
     : `We believe our services can support ${name}.`
   return {
     subject: `${company} for ${name}${file.niche ? `: ${file.niche}` : ''}`.slice(0, 190),
-    body: `${dear},\n\nGood day. We are ${company}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. ${fit}${points ? `\n\nWhat we offer:${points}` : ''}\n\nOur full company profile is here:\n${file.url}\n\nWe would welcome a short meeting to see how we can support your team.\n\nBest regards,\n${sign}`,
+    body: `${dear},\n\nGood day. We are ${company}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. ${fit}${points ? `\n\nWhat we offer:${points}` : ''}\n\n${attached ? 'Please find our company profile attached.' : `Our full company profile is here:\n${file.url}`}\n\nWe would welcome a short meeting to see how we can support your team.\n\nBest regards,\n${sign}`,
     short: `Good day. We are ${company}. ${fit} Our company profile:\n${file.url}\n\n${sign.split('\n')[0]}`,
   }
 }
@@ -512,12 +556,21 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     if (file) {
       // Resume or company portfolio: one email (or WhatsApp if no email) with the file link
       const msg = fileMessage({ file, name, contact: b.contact, type: b.target || b.type, why: b.offer })
-      const { error: fErr } = await supabase.from('outreach').insert({
+      const row = {
         lead_id: lead.id, client_id: clientId, channel, language: 'en',
         subject: channel === 'email' ? msg.subject : null,
-        message_draft: channel === 'email' ? msg.body : msg.short,
+        message_draft: channel === 'email' ? msg.body : msg.short, // WhatsApp cannot attach, so it keeps the link
         status: 'draft',
-      })
+      }
+      // the file goes with the email as a real attachment (needs the attachment columns, see supabase/2026-12-02_attachments.sql)
+      let { error: fErr } = await supabase.from('outreach').insert(channel === 'email'
+        ? { ...row, attachment_url: file.url, attachment_name: file.fileName, sender_name: file.kind === 'resume' ? (file.person || null) : (file.signature || '').split('\n')[0] || null, file_kind: file.kind }
+        : row)
+      if (fErr && channel === 'email') {
+        // columns not added yet: keep the download link in the email instead
+        const alt = fileMessage({ file, name, contact: b.contact, type: b.target || b.type, why: b.offer, attached: false })
+        ;({ error: fErr } = await supabase.from('outreach').insert({ ...row, message_draft: alt.body }))
+      }
       if (!fErr) drafts++
       continue
     }
