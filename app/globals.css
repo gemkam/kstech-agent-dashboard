@@ -1040,3 +1040,9 @@ h2 { font-size: 1.15rem; }
 .ap-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin-bottom: 0.7rem; }
 .ap-tab { padding: 0.6rem 0.7rem; border-radius: 12px; border: 1px solid var(--hair-2); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
 .ap-tab-on { border-color: var(--gold); background: var(--gold-soft); color: var(--gold-bright); }
+
+/* Estimated company size on live search results */
+.size-badge { display: inline-block; width: fit-content; font-size: 0.72rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid var(--hair-2); margin: 0.15rem 0; white-space: nowrap; }
+.size-micro, .size-small { color: var(--won); border-color: rgba(16, 185, 129, 0.45); background: var(--won-soft); }
+.size-medium { color: var(--gold-bright); border-color: rgba(var(--accent2-rgb), 0.45); background: var(--gold-soft); }
+.size-large { color: var(--lost); border-color: rgba(220, 38, 38, 0.45); background: var(--lost-soft); }

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS } from '@/lib/liveSearch'
+import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
 import {
   getSeen,
   markSeen,
@@ -575,6 +576,7 @@ export default function Dashboard({
         if (more.length >= items.length) items = more
       }
       let totalFound = items.length
+      let bigSkipped = 0 // medium and large companies left out of a portfolio search
       const remember = [] // businesses checked for email but not kept: remembered too, so they are not checked again
 
       const lookUp = async (b) => {
@@ -591,7 +593,12 @@ export default function Dashboard({
         // If a type runs out, widen the distance and check new businesses.
         const MAX_CHECKS = PER + 4 // a few spare tries per audience for businesses without a proper email
         // with a resume / portfolio, emails from listings are checked again for the right person
-        const pool = items.map((b) => (attachment?.kind ? { ...b, email: null } : { ...b }))
+        // portfolio emails go only to micro and small companies (they usually have no IT department)
+        const sized = items.map((b) => ({ ...b, size: estimateSize(b, items) }))
+        const forPortfolio = attachment?.kind === 'portfolio'
+        bigSkipped += forPortfolio ? sized.filter((b) => !PORTFOLIO_SIZES.includes(b.size.size)).length : 0
+        const pool = sized.filter((b) => !forPortfolio || PORTFOLIO_SIZES.includes(b.size.size))
+          .map((b) => (attachment?.kind ? { ...b, email: null } : b))
         const checks = {}
         const kept = () => q.targets.map((t) => pool.filter((b) => b.target === t.label && b.email).slice(0, PER))
         const keptCount = () => kept().flat().length
@@ -625,12 +632,22 @@ export default function Dashboard({
           const more = await searchAt(km)
           usedKm = km
           const seen = new Set(pool.map((b) => b.name.toLowerCase()))
-          for (const b of more) if (!seen.has(b.name.toLowerCase())) pool.push({ ...b })
+          for (const b of more) {
+            if (seen.has(b.name.toLowerCase())) continue
+            const size = estimateSize(b, more)
+            if (forPortfolio && !PORTFOLIO_SIZES.includes(size.size)) { bigSkipped++; continue }
+            pool.push({ ...b, size, email: attachment?.kind ? null : b.email })
+          }
           totalFound = pool.length
         }
         items = kept().flat()
         remember.push(...pool.filter((b) => b.checked))
       } else {
+        if (attachment?.kind === 'portfolio' && !isDemo) {
+          const all = items
+          items = all.filter((b) => PORTFOLIO_SIZES.includes(estimateSize(b, all).size))
+          bigSkipped += all.length - items.length
+        }
         items = q.targets ? lib.pickPerType(items, PER) : items.slice(0, MIN_LEADS) // best matches first, as many as asked for
         // Other searches: look up emails for what was found, keep everything
         if (!signal.aborted && !isDemo && (attachment?.kind || items.some((b) => !b.email))) {
@@ -652,7 +669,8 @@ export default function Dashboard({
       if (!isDemo && isAdmin && !signal.aborted) await markSeen({ clientId: client.id, items: [...items, ...remember].map((b) => ({ name: b.name, email: b.email })) })
 
       const stopped = signal.aborted
-      setLive({ status: 'done', items, where, fileKind: isDemo ? null : attachment?.kind || null, label: q.label, km: usedKm, near: point.label, stopped, runId, searchLabel, expandedFrom: expanded ? dist : null, wanted: MIN_LEADS, totalFound, startedAt, endedAt: Date.now() })
+      const sizedItems = items.map((b) => ({ ...b, size: b.size || estimateSize(b, items) }))
+      setLive({ status: 'done', items: sizedItems, bigSkipped, where, fileKind: isDemo ? null : attachment?.kind || null, label: q.label, km: usedKm, near: point.label, stopped, runId, searchLabel, expandedFrom: expanded ? dist : null, wanted: MIN_LEADS, totalFound, startedAt, endedAt: Date.now() })
       await finish(`${stopped ? 'Stopped early. ' : ''}Found ${items.length} ${q.label} near ${point.label} (${usedKm} km${expanded ? `, widened from ${dist} km` : ''})`)
       return items.length
     } catch (e) {
@@ -2929,6 +2947,9 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
       {live.status === 'done' && !isDemo && live.items.some((b) => b.audienceFor) && live.items.length < live.wanted && (
         <p className="muted small">Only {live.items.length} of {live.wanted} leads have a proper email (named person or department, not info@ or contact@). Businesses without one were left out. Try a bigger distance or change a target audience.</p>
       )}
+      {live.status === 'done' && live.fileKind === 'portfolio' && (
+        <p className="muted small">Portfolio emails go only to micro and small companies (1 to 50 staff), which usually have no IT department.{live.bigSkipped ? ` ${live.bigSkipped} medium or large companies were left out.` : ''} Sizes are estimates from the listings (name, chain, branches, reviews, website, email).</p>
+      )}
       {live.stopped && <p className="muted small">Search stopped. Showing the {live.items.length} found before you stopped it.</p>}
       {live.status === 'done' && live.items.length === 0 && (
         <p className="empty">No listed {live.label || 'businesses'} found here. Try a bigger distance, e.g. +20 km.</p>
@@ -2945,6 +2966,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
                 )}
                 <div className="live-main">
                   <a className="biz" href={b.mapUrl} target="_blank" rel="noreferrer">{b.name}</a>
+                  {b.size && <span className={`size-badge size-${b.size.size}`} title={`Estimated ${b.size.staff}: ${b.size.why}`}>{b.size.label} company (est. {b.size.staff})</span>}
                   <span className="sub">{b.type}{b.area ? `, ${b.area}` : ''}, {b.km == null ? 'from Yellow Pages Oman' : b.km < 1 ? `${Math.round(b.km * 1000)} m away` : `${b.km.toFixed(1)} km away`}</span>
                   {(isDemo || b.audienceFor) && <span className="live-offer">{b.audienceFor ? 'Why they buy' : 'Fit'}: {b.offer}</span>}
                   {!isDemo && (b.phone || b.email) && <span className="live-offer">{[b.phone, b.email].filter(Boolean).join(', ')}</span>}
@@ -3166,6 +3188,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
             onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.person || '')) onChange({ ...attachment, analysis: { ...an, person: v } }) }} />
         </label>
       )}
+      {attachment?.kind === 'portfolio' && <p className="sub">Portfolio emails go only to micro and small companies (1 to 50 staff). Medium and large ones (banks, universities, oil and gas, big chains) are left out. Resume emails go to all sizes.</p>}
       {attachment && <p className="sub">The file is attached to each email. After you approve, tap Send now and it goes from your Gmail by itself.</p>}
       {msg && <p className={/fail|not set up|bigger|Use a/.test(msg) ? 'error' : 'ok'} role="status">{msg}</p>}
     </div>
