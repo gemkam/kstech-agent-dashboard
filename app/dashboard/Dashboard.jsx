@@ -3050,6 +3050,23 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   // a company type typed by you, e.g. "car workshops" (letters only, up to 40)
   const [ownType, setOwnType] = useState('')
   const [ownMsg, setOwnMsg] = useState('')
+  // your own types are remembered on this device and listed in the dropdown next time
+  const ownKey = `kstech-own-types-${client?.id || 'me'}`
+  const [savedTypes, setSavedTypes] = useState([])
+  useEffect(() => {
+    try { const v = JSON.parse(localStorage.getItem(ownKey) || '[]'); if (Array.isArray(v)) setSavedTypes(v.filter((x) => typeof x === 'string').slice(0, 50)) } catch { /* storage off */ }
+  }, [ownKey])
+  function rememberType(v) {
+    if (BUYER_TYPES.includes(v) || savedTypes.includes(v)) return
+    const next = [...savedTypes, v].sort().slice(0, 50)
+    setSavedTypes(next)
+    try { localStorage.setItem(ownKey, JSON.stringify(next)) } catch { /* storage off */ }
+  }
+  function forgetType(v) {
+    const next = savedTypes.filter((x) => x !== v)
+    setSavedTypes(next)
+    try { localStorage.setItem(ownKey, JSON.stringify(next)) } catch { /* storage off */ }
+  }
   function addOwnType() {
     const v = ownType.toLowerCase().replace(/[^a-z\s&-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)
     setOwnMsg('')
@@ -3057,6 +3074,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     if (targets.some((t) => t.type === v)) { setOwnMsg('That type is already added.'); return }
     if (targets.length >= MAX_TYPES) { setOwnMsg(`Up to ${MAX_TYPES} types. Remove one first.`); return }
     setTargets([...targets, { type: v, why: '' }])
+    rememberType(v)
     setOwnType('')
   }
   function startSearch() {
@@ -3171,6 +3189,11 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 onChange={(e) => { const v = e.target.value; if (v) setTargets([...targets, { type: v, why: '' }]); setAdding('') }}>
                 <option value="">+ Add a type of company...</option>
                 {BUYER_TYPES.filter((b) => !targets.some((t) => t.type === b)).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
+                {savedTypes.some((b) => !targets.some((t) => t.type === b)) && (
+                  <optgroup label="Your own types">
+                    {savedTypes.filter((b) => !targets.some((t) => t.type === b)).map((b) => <option key={`own-${b}`} value={b}>{cap(b)}</option>)}
+                  </optgroup>
+                )}
               </select>
               <div className="inline-fields own-type">
                 <input value={ownType} disabled={disabled} maxLength={40} placeholder="Or type your own, e.g. car workshops"
@@ -3179,6 +3202,16 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 <button type="button" className="btn btn-quiet" disabled={disabled || !ownType.trim()} onClick={addOwnType}>Add</button>
               </div>
               {ownMsg && <p className="error">{ownMsg}</p>}
+              {savedTypes.length > 0 && (
+                <details className="own-saved">
+                  <summary className="sub">Your saved types ({savedTypes.length})</summary>
+                  <span className="tags">{savedTypes.map((b) => (
+                    <span key={b} className="tag">{cap(b)}{' '}
+                      <button type="button" className="chip-x" disabled={disabled} aria-label={`Remove ${b} from your saved types`} onClick={() => forgetType(b)}>×</button>
+                    </span>
+                  ))}</span>
+                </details>
+              )}
             </>
           )}
           {targets.length > 0 && (
