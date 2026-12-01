@@ -2132,12 +2132,13 @@ function DraftCard({ o, lead, onOpen }) {
   )
 }
 
+// The company's own sending mailbox: emails always open in this Gmail account, never a personal one
+const SEND_FROM = process.env.NEXT_PUBLIC_SEND_FROM || 'kzstech000@gmail.com'
 function mailtoLink(lead, o) {
-  const to = lead?.email || ''
-  const params = []
-  if (o.subject) params.push(`subject=${encodeURIComponent(o.subject)}`)
-  if (o.message_draft) params.push(`body=${encodeURIComponent(o.message_draft)}`)
-  return `mailto:${to}${params.length ? '?' + params.join('&') : ''}`
+  const q = new URLSearchParams({ authuser: SEND_FROM, view: 'cm', fs: '1', to: lead?.email || '' })
+  if (o.subject) q.set('su', o.subject)
+  if (o.message_draft) q.set('body', o.message_draft)
+  return `https://mail.google.com/mail/?${q.toString()}`
 }
 
 function whatsappLink(lead, o) {
@@ -2249,7 +2250,12 @@ function ApprovedRow({ o, lead, isAdmin }) {
   const direct = isAdmin && mail?.ready && o.channel === 'email' && lead?.email
   const accounts = mail?.accounts || []
   const [from, setFrom] = useState('')
-  useEffect(() => { const f = savedFrom(); setFrom(accounts.some((a) => a.id === f) ? f : accounts[0]?.id || '') }, [mail])
+  // kzstech000@gmail.com first, unless another account was picked on purpose
+  useEffect(() => {
+    const f = savedFrom()
+    const main = accounts.find((a) => a.email === SEND_FROM)
+    setFrom(accounts.some((a) => a.id === f) ? f : main?.id || accounts[0]?.id || '')
+  }, [mail])
   const fromEmail = accounts.find((a) => a.id === from)?.email
 
   function done(fn) {
@@ -2286,8 +2292,8 @@ function ApprovedRow({ o, lead, isAdmin }) {
             </button>
           </>
         ) : lead?.email ? (
-          <a className="btn btn-quiet" href={mailtoLink(lead, o)} onClick={() => setOpened(true)}>
-            Send from my email
+          <a className="btn btn-quiet" href={mailtoLink(lead, o)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
+            Open in Gmail ({SEND_FROM})
           </a>
         ) : (
           <span className="sub">No {o.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'} for this lead</span>
