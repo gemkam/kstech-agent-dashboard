@@ -1046,3 +1046,6 @@ h2 { font-size: 1.15rem; }
 .size-micro, .size-small { color: var(--won); border-color: rgba(16, 185, 129, 0.45); background: var(--won-soft); }
 .size-medium { color: var(--gold-bright); border-color: rgba(var(--accent2-rgb), 0.45); background: var(--gold-soft); }
 .size-large { color: var(--lost); border-color: rgba(220, 38, 38, 0.45); background: var(--lost-soft); }
+
+.own-type { margin-top: 0.4rem; gap: 0.4rem; }
+.own-type input { flex: 1; min-width: 0; }

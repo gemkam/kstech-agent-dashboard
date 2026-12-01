@@ -3047,6 +3047,18 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   const targets = an?.targets || []
   const setTargets = (list) => onChange({ ...attachment, analysis: { ...(an || {}), targets: list } })
   const cap = (t) => t[0].toUpperCase() + t.slice(1)
+  // a company type typed by you, e.g. "car workshops" (letters only, up to 40)
+  const [ownType, setOwnType] = useState('')
+  const [ownMsg, setOwnMsg] = useState('')
+  function addOwnType() {
+    const v = ownType.toLowerCase().replace(/[^a-z\s&-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)
+    setOwnMsg('')
+    if (v.replace(/[^a-z]/g, '').length < 3) { setOwnMsg('Type at least 3 letters (English), e.g. car workshops.'); return }
+    if (targets.some((t) => t.type === v)) { setOwnMsg('That type is already added.'); return }
+    if (targets.length >= MAX_TYPES) { setOwnMsg(`Up to ${MAX_TYPES} types. Remove one first.`); return }
+    setTargets([...targets, { type: v, why: '' }])
+    setOwnType('')
+  }
   function startSearch() {
     const types = targets.map((t) => `${t.type}=${cleanWhy(t.why) || (attachment.kind === 'resume' ? 'people with this experience' : 'these services')}`).join('; ')
     onPick(`find customers for my ${attachment.kind} near ${area} +${km} km per: ${per} types: ${types}`)
@@ -3154,11 +3166,20 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
             </ul>
           )}
           {targets.length < MAX_TYPES && (
-            <select value={adding} disabled={disabled} aria-label="Add a type of company"
-              onChange={(e) => { const v = e.target.value; if (v) setTargets([...targets, { type: v, why: '' }]); setAdding('') }}>
-              <option value="">+ Add a type of company...</option>
-              {BUYER_TYPES.filter((b) => !targets.some((t) => t.type === b)).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
-            </select>
+            <>
+              <select value={adding} disabled={disabled} aria-label="Add a type of company"
+                onChange={(e) => { const v = e.target.value; if (v) setTargets([...targets, { type: v, why: '' }]); setAdding('') }}>
+                <option value="">+ Add a type of company...</option>
+                {BUYER_TYPES.filter((b) => !targets.some((t) => t.type === b)).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
+              </select>
+              <div className="inline-fields own-type">
+                <input value={ownType} disabled={disabled} maxLength={40} placeholder="Or type your own, e.g. car workshops"
+                  aria-label="Type your own company type" onChange={(e) => setOwnType(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addOwnType() } }} />
+                <button type="button" className="btn btn-quiet" disabled={disabled || !ownType.trim()} onClick={addOwnType}>Add</button>
+              </div>
+              {ownMsg && <p className="error">{ownMsg}</p>}
+            </>
           )}
           {targets.length > 0 && (
             <>
