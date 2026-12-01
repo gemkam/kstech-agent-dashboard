@@ -167,6 +167,13 @@ export async function sendEmailNow({ id, accountId }) {
   if (!to) return { error: 'This lead has no email address.' }
   if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
 
+  // file details: in the outreach row, or saved next to the file in storage
+  if (!o.attachment_url) {
+    try {
+      const r = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/${o.client_id}/outreach/${o.id}.json`, { cache: 'no-store' })
+      if (r.ok) Object.assign(o, await r.json())
+    } catch { /* no file for this email */ }
+  }
   const attachments = []
   if (o.attachment_url) {
     const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
@@ -627,9 +634,19 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
         ? { ...row, attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: file.kind }
         : row)
       if (fErr && channel === 'email') {
-        // columns not added yet: keep the download link in the email instead
-        const alt = fileMessage({ file, name, contact: b.contact, type: b.target || b.type, why: b.offer, attached: false })
-        ;({ error: fErr } = await supabase.from('outreach').insert({ ...row, message_draft: alt.body }))
+        // attachment columns not added: save the file details next to the file in storage instead
+        const { data: o2, error: e2 } = await supabase.from('outreach').insert(row).select('id').single()
+        fErr = e2
+        if (o2) {
+          const meta = JSON.stringify({ attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: file.kind })
+          const { error: upErr } = await supabase.storage.from('portfolios')
+            .upload(`${clientId}/outreach/${o2.id}.json`, new Blob([meta], { type: 'application/json' }), { upsert: true, contentType: 'application/json' })
+          if (upErr) {
+            // could not save the details either: keep the download link in the email
+            const alt = fileMessage({ file, name, contact: b.contact, type: b.target || b.type, why: b.offer, attached: false })
+            await supabase.from('outreach').update({ message_draft: alt.body }).eq('id', o2.id)
+          }
+        }
       }
       if (!fErr) drafts++
       continue
