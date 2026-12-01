@@ -2120,7 +2120,7 @@ function DraftCard({ o, lead, onOpen }) {
         <span className="sub">
           {o.language && o.language !== 'en' && <span className="tag tag-lang">{LANG_LABEL[o.language] || o.language}</span>}{' '}
           {CHANNEL[o.channel] || o.channel}{lead?.email && o.channel === 'email' ? ` to ${lead.email}` : ''}
-          {o.channel === 'email' && lead?.email && emailMatch(lead.email, lead.business_name, lead.website) === 'mismatch' && (
+          {o.channel === 'email' && lead?.email && ['mismatch', 'fake'].includes(emailMatch(lead.email, lead.business_name, lead.website)) && (
             <span className="error"> This email looks like another company's, not {lead.business_name}'s. Fix it on the lead or reject.</span>
           )}
         </span>
@@ -2128,6 +2128,7 @@ function DraftCard({ o, lead, onOpen }) {
 
       {editing ? (
         <div className="edit">
+          {o.attachment_name && <p className="draft-attach">📎 Attached: {o.attachment_name}</p>}
           {o.channel === 'email' && (
             <input value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="Subject" placeholder="Subject" />
           )}
@@ -2136,6 +2137,7 @@ function DraftCard({ o, lead, onOpen }) {
       ) : (
         <>
           {o.subject && <p className="draft-subject">{o.subject}</p>}
+          {o.attachment_name && <p className="draft-attach">📎 Attached: {o.attachment_name}</p>}
           <p className={expanded ? 'draft-body' : 'draft-body clamp'} dir={RTL.includes(o.language) ? 'rtl' : undefined} lang={o.language || 'en'}>{o.message_draft}</p>
           <button className="link-btn small" onClick={() => setExpanded(!expanded)}>
             {expanded ? 'Show less' : 'Read full message'}
@@ -2312,7 +2314,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
       <span className="approved-info">
         <span className="biz">{lead?.business_name || 'Lead'}</span>
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
-        {o.attachment_name && <span className="sub">Attached: {o.attachment_name}</span>}
+        {o.attachment_name && <span className="draft-attach">📎 Attached: {o.attachment_name}</span>}
         {direct && fromEmail && accounts.length === 1 && <span className="sub">Sends from {fromEmail}</span>}
         {o.channel === 'email' && <button type="button" className="link-btn small" onClick={() => setShowMail(!showMail)}>{showMail ? 'Hide email' : 'View email before sending'}</button>}
       </span>
@@ -2351,7 +2353,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
         <div className="mail-preview">
           <p className="sub"><strong>From:</strong> {o.sender_name ? `${o.sender_name} ` : ''}&lt;{fromEmail || SEND_FROM}&gt;</p>
           <p className="sub"><strong>To:</strong> {lead?.email || 'no email'}</p>
-          {lead?.email && emailMatch(lead.email, lead.business_name, lead.website) === 'mismatch' && <p className="error">This email looks like another company's. Sending is blocked until you fix it on the lead.</p>}
+          {lead?.email && ['mismatch', 'fake'].includes(emailMatch(lead.email, lead.business_name, lead.website)) && <p className="error">This email looks like another company's. Sending is blocked until you fix it on the lead.</p>}
           <p className="sub"><strong>Subject:</strong> {o.subject}</p>
           {o.attachment_name && <p className="sub"><strong>Attachment:</strong> {o.attachment_name}</p>}
           <p className="draft-body">{o.message_draft}</p>
@@ -2368,7 +2370,7 @@ function LeadEmailEdit({ lead }) {
   const [v, setV] = useState(lead.email || '')
   const [msg, setMsg] = useState('')
   const [pending, startTransition] = useTransition()
-  const bad = v && emailMatch(v, lead.business_name, lead.website) === 'mismatch'
+  const bad = v && ['mismatch', 'fake'].includes(emailMatch(v, lead.business_name, lead.website))
   return (
     <span className="lead-email-edit">
       <input type="email" value={v} onChange={(e) => { setV(e.target.value); setMsg('') }} aria-label="Lead email" placeholder="email@company.com" />
@@ -3653,8 +3655,11 @@ function EmailScreen({ mode, lead, leadOutreach, drafts, leadById, isDemo, demoS
                   </div>
                 )}
                 <dl className="mail-fields">
-                  <dt>From</dt><dd>{isDemo ? FROM_DEMO : leadDraft.channel === 'whatsapp' ? 'Your WhatsApp' : 'Your company email'}</dd>
-                  <dt>To</dt><dd>{lead.email || lead.business_name}</dd>
+                  <dt>From</dt><dd>{isDemo ? FROM_DEMO : leadDraft.channel === 'whatsapp' ? 'Your WhatsApp' : `${leadDraft.sender_name ? leadDraft.sender_name + ' ' : ''}<${SEND_FROM}>`}</dd>
+                  <dt>To</dt><dd>{lead.email || lead.business_name}
+                    {lead.email && emailMatch(lead.email, lead.business_name, lead.website) !== 'ok' && emailMatch(lead.email, lead.business_name, lead.website) !== 'free' && (
+                      <span className="error small"> Looks like another company's or a sample email. Fix it on the lead.</span>)}</dd>
+                  {leadDraft.attachment_name && (<><dt>Attachment</dt><dd className="draft-attach">📎 {leadDraft.attachment_name}</dd></>)}
                   <dt>Subject</dt>
                   <dd>
                     {editing
@@ -3697,6 +3702,7 @@ function EmailScreen({ mode, lead, leadOutreach, drafts, leadById, isDemo, demoS
                         : `Sent ${fmtDate(o.sent_at)}`}
                     </p>
                     {o.subject && <p className="draft-subject">{o.subject}</p>}
+                    {o.attachment_name && <p className="draft-attach">📎 Attached: {o.attachment_name}</p>}
                     <p className="mail-text">{o.message_sent || o.message_draft}</p>
                   </div>
                 ))}

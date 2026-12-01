@@ -178,7 +178,7 @@ export async function sendEmailNow({ id, accountId }) {
   if (!to) return { error: 'This lead has no email address.' }
   if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
   const { emailMatch } = await import('@/lib/emailMatch')
-  if (emailMatch(to, o.leads?.business_name, o.leads?.website) === 'mismatch') {
+  if (['mismatch', 'fake'].includes(emailMatch(to, o.leads?.business_name, o.leads?.website))) {
     return { error: `${to} looks like another company's email, not ${o.leads?.business_name}'s. Fix the email on the lead first.` }
   }
 
@@ -231,7 +231,7 @@ export async function rewriteFileEmails({ clientId, attachment }) {
     const l = o.leads || {}
     if (!l.business_name) continue
     const type = String(l.category || '').replace(/_/g, ' ')
-    if (emailMatch(l.email, l.business_name, l.website) === 'mismatch') wrong++
+    if (['mismatch', 'fake'].includes(emailMatch(l.email, l.business_name, l.website))) wrong++
     const why = OLD_WHY[l.suggested_service] || l.suggested_service
     const msg = fileMessage({ file, name: l.business_name, contact: contactOf(l.email), type, why })
     const { error: uErr } = await supabase.from('outreach').update({
@@ -526,7 +526,15 @@ function oneOf(type) {
 const lowFirst = (t) => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t
 
 // A short cover letter for each company: its name, its type, why it fits, and the points from the file
-function fileMessage({ file, name, contact, type, why, attached = true }) {
+// Company name for an English email: drop Arabic script and leftover separators
+function englishName(n) {
+  const t = String(n || '').replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/\s+/g, ' ').replace(/^[\s,\-–|:()]+|[\s,\-–|:(]+$/g, '').replace(/\(\s*\)/g, '').trim()
+  return t || String(n || '').trim()
+}
+
+function fileMessage({ file, name: rawName, contact, type, why, attached = true }) {
+  const name = englishName(rawName)
   // no signature block: the email ends with the name from the file only
   const who = file.person || ''
   const bye = who ? `Best regards,\n${who}` : 'Best regards'
