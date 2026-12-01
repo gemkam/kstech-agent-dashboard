@@ -283,6 +283,15 @@ export default function Dashboard({
   const [adding, setAdding] = useState(false)
   const [live, setLive] = useState({ status: 'idle', items: [], where: '' }) // live map search results
   const lastSearch = useRef('')
+  // Resume or company portfolio to send with this search's emails (kept on this device)
+  const [attachment, setAttachmentState] = useState(null)
+  useEffect(() => {
+    try { const a = JSON.parse(localStorage.getItem(`kst-file-${client.id}`) || 'null'); if (a?.url) setAttachmentState(a) } catch { /* ignore */ }
+  }, [client.id])
+  const setAttachment = (a) => {
+    setAttachmentState(a)
+    try { a ? localStorage.setItem(`kst-file-${client.id}`, JSON.stringify(a)) : localStorage.removeItem(`kst-file-${client.id}`) } catch { /* ignore */ }
+  }
   const searchCtrl = useRef(null) // lets the Stop button cancel a running map search
 
   const isDemo = client.is_demo
@@ -549,8 +558,8 @@ export default function Dashboard({
 
       const lookUp = async (b) => {
         try {
-          const r = await lib.findEmailFor(b, signal)
-          if (r?.email) { b.email = r.email; b.emailFrom = r.from || null; b.emailHow = r.how || null }
+          const r = await lib.findEmailFor(b, signal, isDemo ? null : attachment?.kind || null)
+          if (r?.email) { b.email = r.email; b.emailFrom = r.from || null; b.emailHow = r.how || null; b.contact = r.contact || null }
           if (r?.website && !b.website) b.website = r.website
         } catch { /* keep going */ }
         b.checked = true
@@ -560,7 +569,8 @@ export default function Dashboard({
         // EMAIL REQUIRED: per buyer type, check up to 6 businesses (best first) and keep the first 2 with a proper email.
         // If a type runs out, widen the distance and check new businesses.
         const MAX_CHECKS = PER + 4 // a few spare tries per audience for businesses without a proper email
-        const pool = items.map((b) => ({ ...b }))
+        // with a resume / portfolio, emails from listings are checked again for the right person
+        const pool = items.map((b) => (attachment?.kind ? { ...b, email: null } : { ...b }))
         const checks = {}
         const kept = () => q.targets.map((t) => pool.filter((b) => b.target === t.label && b.email).slice(0, PER))
         const keptCount = () => kept().flat().length
@@ -602,9 +612,9 @@ export default function Dashboard({
       } else {
         items = q.targets ? lib.pickPerType(items, PER) : items.slice(0, MIN_LEADS) // best matches first, as many as asked for
         // Other searches: look up emails for what was found, keep everything
-        if (!signal.aborted && !isDemo && items.some((b) => !b.email)) {
+        if (!signal.aborted && !isDemo && (attachment?.kind || items.some((b) => !b.email))) {
           const list = items.map((b) => ({ ...b }))
-          const todo = list.filter((b) => !b.email)
+          const todo = list.filter((b) => attachment?.kind || !b.email)
           let next = 0, done = 0
           setLive((l) => ({ ...l, status: 'loading', items: list, step: `Finding emails (0 of ${todo.length})` }))
           const worker = async () => {
@@ -621,7 +631,7 @@ export default function Dashboard({
       if (!isDemo && isAdmin && !signal.aborted) await markSeen({ clientId: client.id, items: [...items, ...remember].map((b) => ({ name: b.name, email: b.email })) })
 
       const stopped = signal.aborted
-      setLive({ status: 'done', items, where, label: q.label, km: usedKm, near: point.label, stopped, runId, searchLabel, expandedFrom: expanded ? dist : null, wanted: MIN_LEADS, totalFound, startedAt, endedAt: Date.now() })
+      setLive({ status: 'done', items, where, fileKind: isDemo ? null : attachment?.kind || null, label: q.label, km: usedKm, near: point.label, stopped, runId, searchLabel, expandedFrom: expanded ? dist : null, wanted: MIN_LEADS, totalFound, startedAt, endedAt: Date.now() })
       await finish(`${stopped ? 'Stopped early. ' : ''}Found ${items.length} ${q.label} near ${point.label} (${usedKm} km${expanded ? `, widened from ${dist} km` : ''})`)
       return items.length
     } catch (e) {
@@ -795,11 +805,13 @@ export default function Dashboard({
       onSearch={(text) => { lastSearch.current = text; return runLiveSearch(place, radius, text) }}
       calm={!isDemo}
       focus={focusOn('sec-agent')}
+      attachment={attachment}
+      onAttachment={setAttachment}
     />
   )
 
   const liveResults = ((isDemo && kind === 'leadgen' && show(2)) || (!isDemo && isAdmin)) && live.status !== 'idle' && (
-    <LiveResults live={live} isDemo={isDemo} service={service} clientId={client.id}
+    <LiveResults live={live} isDemo={isDemo} service={service} clientId={client.id} attachment={isDemo ? null : attachment}
       onRetry={() => runLiveSearch(place, radius, lastSearch.current)}
       onStop={() => searchCtrl.current?.abort()}
       clientName={client.name}
@@ -1770,7 +1782,7 @@ function AnimatedNumber({ value }) {
   return <>{shown}</>
 }
 
-function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSearch, running, step, progress, latestRun, place, radius, radiusNote, onRadius, showRadius, calm, focus, leadsWanted, onLeadsWanted, onStop }) {
+function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSearch, running, step, progress, latestRun, place, radius, radiusNote, onRadius, showRadius, calm, focus, leadsWanted, onLeadsWanted, onStop, attachment, onAttachment }) {
   const router = useRouter()
   const [locating, setLocating] = useState(false)
   const [locNote, setLocNote] = useState('')
@@ -1909,6 +1921,9 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
         </div>
       )}
 
+      {canSearch && isAdmin && !isDemo && (
+        <PortfolioBox client={client} attachment={attachment} onChange={onAttachment} disabled={pending || searching} />
+      )}
       {canSearch && isAdmin && !isDemo && (
         <SearchHelp
           area={(client.base_area || 'Al Khuwair').split(',')[0]}
@@ -2577,7 +2592,7 @@ function Elapsed({ from, to }) {
   return <span className={to ? 'elapsed' : 'elapsed elapsed-on'} title={to ? 'Time the search took' : 'Time searching so far'}>{to ? `took ${txt}` : txt}</span>
 }
 
-function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientName, onClear, onSaved }) {
+function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientName, onClear, onSaved, attachment }) {
   const [all, setAll] = useState(false)
   const [picked, setPicked] = useState({})
   const [withDrafts, setWithDrafts] = useState(true)
@@ -2607,7 +2622,9 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
   function save() {
     setMsg('')
     startTransition(async () => {
-      const res = await addFoundLeads({ clientId, service, items: pickedList.map(({ tags, ...b }) => b), withDrafts, searchedNear: live.near || live.where, runId: live.runId || null, searchLabel: live.searchLabel || null })
+      // the file goes only with a search that looked for its right person (HR for a resume, GM / admin for a portfolio)
+      const file = attachment && live.fileKind === attachment.kind ? attachment : null
+      const res = await addFoundLeads({ clientId, service, items: pickedList.map(({ tags, ...b }) => b), withDrafts, searchedNear: live.near || live.where, runId: live.runId || null, searchLabel: live.searchLabel || null, attachment: file })
       if (res?.error) { setMsg(res.error); return }
       setMsg(`Saved ${res.added} lead${res.added === 1 ? '' : 's'}${res.drafts ? ` and ${res.drafts} draft${res.drafts === 1 ? '' : 's'} for approval` : ''}${res.dup ? `. ${res.dup} look like duplicates, check the tags` : ''}.`)
       setPicked({})
@@ -2672,6 +2689,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
                   <span className="sub">{b.type}{b.area ? `, ${b.area}` : ''}, {b.km == null ? 'from Yellow Pages Oman' : b.km < 1 ? `${Math.round(b.km * 1000)} m away` : `${b.km.toFixed(1)} km away`}</span>
                   {(isDemo || b.audienceFor) && <span className="live-offer">{b.audienceFor ? 'Why they buy' : 'Fit'}: {b.offer}</span>}
                   {!isDemo && (b.phone || b.email) && <span className="live-offer">{[b.phone, b.email].filter(Boolean).join(', ')}</span>}
+                  {!isDemo && b.email && b.contact && live.fileKind && <span className="sub">Send to: {b.contact}</span>}
                   {!isDemo && b.email && b.emailFrom && <a className="sub" href={b.emailFrom} target="_blank" rel="noreferrer">Email found on: {b.emailHow || 'web'}</a>}
                   {!isDemo && !b.email && live.status === 'done' && <span className="sub">No public email found</span>}
                   {b.gaps.length > 0 && (
@@ -2693,7 +2711,9 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
         <div className="live-save">
           <label className="mb-check">
             <input type="checkbox" checked={withDrafts} onChange={(e) => setWithDrafts(e.target.checked)} />
-            <span>Also write a first message for each (WhatsApp if a phone is listed, else email). You approve them before anything is sent.</span>
+            <span>{attachment && live.fileKind === attachment.kind
+              ? `Also write an email for each with your ${attachment.kind === 'resume' ? 'resume' : 'company portfolio'} link (${attachment.name}). You approve them before anything is sent.`
+              : 'Also write a first message for each (WhatsApp if a phone is listed, else email). You approve them before anything is sent.'}</span>
           </label>
           <div className="edit-actions">
             <button className="btn btn-brass" onClick={save} disabled={pending || pickedList.length === 0}>
@@ -2708,6 +2728,99 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
       )}
       <p className="fine">Data: {live.items.some((b) => b.source === "google_maps") ? "Google Maps, " : ""}{live.items.some((b) => b.source === "yellow_pages") ? "Yellow Pages Oman, " : ""}OpenStreetMap contributors.</p>
     </section>
+  )
+}
+
+// Admin: upload a resume or a company portfolio. The search then finds the right person for it:
+// resume -> HR, then general manager / administrator. Portfolio -> general manager / administrator, never HR.
+const FILE_TYPES = '.pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp'
+const MAX_FILE_MB = 10
+
+function defaultSignature(client, kind) {
+  if (kind === 'resume') return ''
+  if (client.slug === 'kstech') return 'Kamran Zia Siddiquee\nFounder KS TECH LLC\nAl Khuwair 33\nContact: +968 9731 2049\nEmail: kzstech000@gmail.com'
+  return client.name || ''
+}
+
+function PortfolioBox({ client, attachment, onChange, disabled }) {
+  const [kind, setKind] = useState(attachment?.kind || 'resume')
+  const [signature, setSignature] = useState(attachment?.signature ?? defaultSignature(client, attachment?.kind || 'resume'))
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const inputRef = useRef(null)
+  useEffect(() => { if (attachment) { setKind(attachment.kind); setSignature(attachment.signature || '') } }, [attachment])
+
+  function pickKind(k) {
+    setKind(k)
+    if (!attachment) setSignature(defaultSignature(client, k))
+    else onChange({ ...attachment, kind: k })
+  }
+
+  async function upload(file) {
+    setMsg('')
+    if (!file) return
+    if (file.size > MAX_FILE_MB * 1024 * 1024) { setMsg(`The file is bigger than ${MAX_FILE_MB} MB. Please use a smaller one.`); return }
+    if (!/\.(pdf|docx?|jpe?g|png|webp)$/i.test(file.name)) { setMsg('Use a PDF, Word (DOC or DOCX) or photo (JPG, PNG) file.'); return }
+    setBusy(true)
+    try {
+      const { createClient } = await import('@/lib/supabase/client')
+      const supabase = createClient()
+      const safe = file.name.replace(/[^\w.\-]+/g, '_').slice(-80)
+      const path = `${client.id}/${Date.now()}-${safe}`
+      const { error } = await supabase.storage.from('portfolios').upload(path, file, { contentType: file.type || undefined, upsert: false })
+      if (error) throw error
+      const { data } = supabase.storage.from('portfolios').getPublicUrl(path)
+      onChange({ kind, name: file.name, url: data.publicUrl, path, signature })
+      setMsg('Uploaded. Now run a search: the agent finds the right person at each company.')
+    } catch (e) {
+      setMsg(/bucket/i.test(String(e?.message)) ? 'File storage is not set up yet. Run the portfolios SQL in Supabase once, then try again.' : `Upload failed: ${String(e?.message || 'try again').slice(0, 120)}`)
+    }
+    setBusy(false)
+    if (inputRef.current) inputRef.current.value = ''
+  }
+
+  async function remove() {
+    try {
+      const { createClient } = await import('@/lib/supabase/client')
+      if (attachment?.path) await createClient().storage.from('portfolios').remove([attachment.path])
+    } catch { /* the link is dropped anyway */ }
+    onChange(null)
+    setMsg('Removed. Searches go back to normal leads.')
+  }
+
+  const who = kind === 'resume' ? 'HR first, then the general manager or administrator' : 'the general manager or administrator (not HR)'
+  return (
+    <div className="search-help portfolio-box">
+      <span className="sub"><strong>Portfolio</strong>: send a resume or a company portfolio with this search (optional)</span>
+      <div className="chips" role="radiogroup" aria-label="What are you sending?">
+        {[['resume', 'Resume / CV'], ['portfolio', 'Company portfolio']].map(([k, label]) => (
+          <button key={k} type="button" role="radio" aria-checked={kind === k} disabled={disabled || busy}
+            className={kind === k ? 'chip chip-on' : 'chip'} onClick={() => pickKind(k)}>{label}</button>
+        ))}
+      </div>
+      <p className="sub">The agent looks for {who} at each company it finds.</p>
+      {attachment ? (
+        <p className="sub">
+          File: <a href={attachment.url} target="_blank" rel="noreferrer">{attachment.name}</a>{' '}
+          <button type="button" className="link-btn small" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>Replace</button>{' '}
+          <button type="button" className="link-btn small" disabled={disabled || busy} onClick={remove}>Remove</button>
+        </p>
+      ) : (
+        <button type="button" className="btn btn-quiet" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
+          {busy ? 'Uploading...' : `Upload ${kind === 'resume' ? 'resume' : 'portfolio'} (PDF, Word or photo)`}
+        </button>
+      )}
+      <input ref={inputRef} type="file" accept={FILE_TYPES} hidden onChange={(e) => upload(e.target.files?.[0])} />
+      <label className="audience-pick">
+        <span className="sub">Sign the email with</span>
+        <textarea rows={kind === 'resume' ? 2 : 5} value={signature} disabled={disabled || busy} maxLength={400}
+          placeholder={kind === 'resume' ? 'Your full name and phone number' : 'Your name and company'}
+          onChange={(e) => setSignature(e.target.value)}
+          onBlur={() => { if (attachment && attachment.signature !== signature) onChange({ ...attachment, signature }) }} />
+      </label>
+      {attachment && <p className="sub">Emails carry a download link to the file. To attach the file itself too, add it in your mail app before sending.</p>}
+      {msg && <p className={/fail|not set up|bigger|Use a/.test(msg) ? 'error' : 'ok'} role="status">{msg}</p>}
+    </div>
   )
 }
 

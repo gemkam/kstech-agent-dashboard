@@ -32,7 +32,7 @@ export async function POST(request) {
     }
     // Find a business's email: own website first, then web search
     if (body.action === 'email') {
-      const r = await findEmail({ name: String(body.name || '').slice(0, 120), website: body.website ? String(body.website).slice(0, 300) : null, area: String(body.area || '').slice(0, 80) })
+      const r = await findEmail({ name: String(body.name || '').slice(0, 120), website: body.website ? String(body.website).slice(0, 300) : null, area: String(body.area || '').slice(0, 80), role: ['resume', 'portfolio'].includes(body.role) ? body.role : null })
       return NextResponse.json(r)
     }
     // Which extra sources have keys set in Vercel (no key values are sent)

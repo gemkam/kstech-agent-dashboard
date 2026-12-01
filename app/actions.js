@@ -337,6 +337,33 @@ export async function addLead(input) {
 
 // Ready-made first messages for businesses found by the live search (the client still approves each one)
 // Message from the client's business to a likely buyer (audience search)
+// Resume / company portfolio uploaded on Find customers. Only files in our own storage bucket are accepted.
+function cleanAttachment(a) {
+  if (!a || !['resume', 'portfolio'].includes(a.kind)) return null
+  const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
+  const url = String(a.url || '')
+  if (!url.startsWith(base) || url.length > 500) return null
+  return { kind: a.kind, url, fileName: clean(a.name, 120) || 'file', signature: clean(a.signature, 400) }
+}
+
+function fileMessage({ file, name, contact }) {
+  const sign = file.signature || '[your name]'
+  const firstLine = sign.split('\n')[0]
+  const dear = contact === 'HR' ? 'Dear Hiring Team' : contact === 'General manager' ? 'Dear General Manager' : contact === 'Administrator' ? 'Dear Administrator' : 'Dear Sir or Madam'
+  if (file.kind === 'resume') {
+    return {
+      subject: `Application for a suitable position, ${firstLine}`,
+      body: `${dear},\n\nGood day. I would like to be considered for any suitable position at ${name}, now or in the future.\n\nPlease find my CV here:\n${file.url}\n\nI would be glad to meet or speak at a time that suits you.\n\nBest regards,\n${sign}`,
+      short: `Good day. I would like to apply for any suitable position at ${name}. My CV:\n${file.url}\n\n${firstLine}`,
+    }
+  }
+  return {
+    subject: `Company profile, ${firstLine}`,
+    body: `${dear},\n\nGood day. Please find our company profile for ${name} here:\n${file.url}\n\nIt shows our services and past work. We would welcome a short meeting to see how we can support your team.\n\nBest regards,\n${sign}`,
+    short: `Good day. Here is our company profile for ${name}:\n${file.url}\n\n${firstLine}`,
+  }
+}
+
 function audienceMessage({ sender, audienceFor, name, offer }) {
   const what = { 'travel agencies': 'travel agency', 'rent a car': 'car rental company', 'training institutes': 'training institute',
     'manpower and recruitment': 'manpower and recruitment company', 'pest control': 'pest control company',
@@ -408,8 +435,9 @@ export async function clearLeads({ clientId, service }) {
 }
 
 // Admin: save businesses from the live search as leads, optionally with ready-made drafts
-export async function addFoundLeads({ clientId, service, items, withDrafts, searchedNear, runId, searchLabel }) {
+export async function addFoundLeads({ clientId, service, items, withDrafts, searchedNear, runId, searchLabel, attachment }) {
   const supabase = createClient()
+  const file = cleanAttachment(attachment)
   const svc = ['leadgen', 'quotes', 'booking'].includes(service) ? service : 'leadgen'
   const list = Array.isArray(items) ? items.slice(0, 300) : []
   let added = 0, drafts = 0, dup = 0, blocked = 0
@@ -438,7 +466,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
       score: Number.isFinite(Number(b.score)) ? Math.max(1, Math.min(10, Math.round(Number(b.score)))) : null,
       status: 'new',
       search_run_id: runId || null,
-      email_source: b.email ? clean([b.emailHow, b.emailFrom].filter(Boolean).join(': '), 300) : null,
+      email_source: b.email ? clean([b.contact ? `${b.contact} email` : null, b.emailHow, b.emailFrom].filter(Boolean).join(': '), 300) : null,
       search_label: clean(searchLabel, 160),
     }
     const { data: lead, error } = await supabase.from('leads').insert(row).select('id, ref_code, duplicate_of, do_not_contact').single()
@@ -450,6 +478,18 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     // email first when one was found, otherwise WhatsApp
     const channel = row.email ? 'email' : row.phone ? 'whatsapp' : null
     if (!channel) continue
+    if (file) {
+      // Resume or company portfolio: one email (or WhatsApp if no email) with the file link
+      const msg = fileMessage({ file, name, contact: b.contact })
+      const { error: fErr } = await supabase.from('outreach').insert({
+        lead_id: lead.id, client_id: clientId, channel, language: 'en',
+        subject: channel === 'email' ? msg.subject : null,
+        message_draft: channel === 'email' ? msg.body : msg.short,
+        status: 'draft',
+      })
+      if (!fErr) drafts++
+      continue
+    }
     const langs = b.audienceFor ? ['en'] : /pakistan|lahori|karachi|kolachi|peshawari|multani/i.test(`${name} ${b.cuisine || ''}`) ? ['en', 'ur'] : ['en']
     for (const lang of langs) {
       const { error: dErr } = await supabase.from('outreach').insert({

@@ -1012,3 +1012,9 @@ h2 { font-size: 1.15rem; }
   .app-top .sent-month { display: none; }
   .app-top .theme-btn { width: 36px; min-height: 36px; }
 }
+
+/* Portfolio upload on Find customers */
+.portfolio-box .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.portfolio-box .chip { cursor: pointer; }
+.portfolio-box textarea { width: 100%; max-width: 28rem; font: inherit; }
+.portfolio-box .btn { align-self: flex-start; }
