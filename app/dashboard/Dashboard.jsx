@@ -291,13 +291,27 @@ export default function Dashboard({
   const [live, setLive] = useState({ status: 'idle', items: [], where: '' }) // live map search results
   const lastSearch = useRef('')
   // Resume or company portfolio to send with this search's emails (kept on this device)
-  const [attachment, setAttachmentState] = useState(null)
+  // Two separate files: the resume and the company profile. One is active for searches at a time.
+  const [files, setFiles] = useState({ resume: null, portfolio: null })
+  const [fileKind, setFileKindState] = useState('resume')
+  const fkey = (k) => `kst-file-${client.id}-${k}`
   useEffect(() => {
-    try { const a = JSON.parse(localStorage.getItem(`kst-file-${client.id}`) || 'null'); if (a?.url) setAttachmentState(a) } catch { /* ignore */ }
+    try {
+      const next = { resume: null, portfolio: null }
+      for (const k of ['resume', 'portfolio']) { const a = JSON.parse(localStorage.getItem(fkey(k)) || 'null'); if (a?.url) next[k] = a }
+      const old = JSON.parse(localStorage.getItem(`kst-file-${client.id}`) || 'null') // one-file version
+      if (old?.url && !next[old.kind]) { next[old.kind] = old; localStorage.setItem(fkey(old.kind), JSON.stringify(old)); localStorage.removeItem(`kst-file-${client.id}`) }
+      setFiles(next)
+      const k = localStorage.getItem(`kst-file-${client.id}-active`)
+      if (k === 'resume' || k === 'portfolio') setFileKindState(k)
+    } catch { /* ignore */ }
   }, [client.id])
+  const setFileKind = (k) => { setFileKindState(k); try { localStorage.setItem(`kst-file-${client.id}-active`, k) } catch { /* ignore */ } }
+  const attachment = files[fileKind] ? { ...files[fileKind], kind: fileKind } : null
   const setAttachment = (a) => {
-    setAttachmentState(a)
-    try { a ? localStorage.setItem(`kst-file-${client.id}`, JSON.stringify(a)) : localStorage.removeItem(`kst-file-${client.id}`) } catch { /* ignore */ }
+    const k = a?.kind || fileKind
+    setFiles((f) => ({ ...f, [k]: a ? { ...a, kind: k } : null }))
+    try { a ? localStorage.setItem(fkey(k), JSON.stringify({ ...a, kind: k })) : localStorage.removeItem(fkey(k)) } catch { /* ignore */ }
   }
   const searchCtrl = useRef(null) // lets the Stop button cancel a running map search
 
@@ -814,6 +828,9 @@ export default function Dashboard({
       focus={focusOn('sec-agent')}
       attachment={attachment}
       onAttachment={setAttachment}
+      files={files}
+      fileKind={fileKind}
+      onFileKind={setFileKind}
     />
   )
 
@@ -860,7 +877,7 @@ export default function Dashboard({
       isDemo={isDemo}
       focus={focusOn('sec-approvals')}
       clientId={client.id}
-      attachment={isDemo ? null : attachment}
+      files={isDemo ? {} : files}
       onRewritten={() => router.refresh()}
     />
   )
@@ -1793,7 +1810,7 @@ function AnimatedNumber({ value }) {
   return <>{shown}</>
 }
 
-function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSearch, running, step, progress, latestRun, place, radius, radiusNote, onRadius, showRadius, calm, focus, leadsWanted, onLeadsWanted, onStop, attachment, onAttachment }) {
+function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSearch, running, step, progress, latestRun, place, radius, radiusNote, onRadius, showRadius, calm, focus, leadsWanted, onLeadsWanted, onStop, attachment, onAttachment, files, fileKind, onFileKind }) {
   const router = useRouter()
   const [locating, setLocating] = useState(false)
   const [locNote, setLocNote] = useState('')
@@ -1934,6 +1951,7 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
 
       {canSearch && isAdmin && !isDemo && (
         <PortfolioBox client={client} attachment={attachment} onChange={onAttachment} disabled={pending || searching}
+          files={files} kind={fileKind} onKind={onFileKind}
           area={(client.base_area || 'Al Khuwair').split(',')[0]} km={radius || 5} searching={searching} onStop={onStop}
           onPick={(q) => { setText(q); setError(''); startTransition(async () => { await onSearch(q) }) }} />
       )}
@@ -1954,14 +1972,22 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
   )
 }
 
-function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, attachment, onRewritten }) {
+function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, files = {}, onRewritten }) {
   const [rwMsg, setRwMsg] = useState('')
   const [rwPending, startRw] = useTransition()
   const fileEmails = [...drafts, ...approved].filter((o) => o.channel === 'email' && (o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')))
   function rewrite() {
     setRwMsg('')
     startRw(async () => {
-      const r = await rewriteFileEmails({ clientId, attachment })
+      // each kind of email is rewritten with its own file: resume emails with the resume, company emails with the profile
+      let done = 0, wrong = 0, err = ''
+      for (const k of ['resume', 'portfolio']) {
+        const f = files[k]
+        if (!f?.analysis || f.analysis.error) continue
+        const r = await rewriteFileEmails({ clientId, attachment: { ...f, kind: k } })
+        if (r?.error) err = r.error; else { done += r.done; wrong += r.wrong || 0 }
+      }
+      const r = err && !done ? { error: err } : { done, wrong }
       setRwMsg(r?.error || `${r.done} emails rewritten, each for its own company. Check and approve them below.${r.wrong ? ` ${r.wrong} have an email that looks like another company's (marked in red): fix or reject those.` : ''}`)
       if (!r?.error) onRewritten?.()
     })
@@ -1984,12 +2010,12 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
       </div>
       {isAdmin && !isDemo && fileEmails.length > 0 && (
         <div className="rewrite-box">
-          {attachment?.analysis && !attachment.analysis.error ? (
+          {['resume', 'portfolio'].some((k) => files[k]?.analysis && !files[k].analysis.error) ? (
             <button className="btn btn-quiet" disabled={rwPending} onClick={rewrite}>
-              {rwPending ? 'Rewriting...' : `Rewrite ${fileEmails.length} ${attachment.kind === 'resume' ? 'resume' : 'portfolio'} emails for each company`}
+              {rwPending ? 'Rewriting...' : `Rewrite ${fileEmails.length} resume / profile emails for each company`}
             </button>
           ) : (
-            <p className="sub">To rewrite the {fileEmails.length} resume or portfolio emails for each company, first upload and analyze the file on Find customers.</p>
+            <p className="sub">To rewrite the {fileEmails.length} resume or profile emails for each company, first upload and analyze the file on Find customers.</p>
           )}
           {rwMsg && <p className={/rewritten/.test(rwMsg) ? 'ok' : 'error'} role="status">{rwMsg}</p>}
         </div>
@@ -2953,7 +2979,7 @@ async function analyzeUpload(a) {
   return d
 }
 
-function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick }) {
+function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick, files = {}, kind = 'resume', onKind }) {
   const [analyzing, setAnalyzing] = useState(false)
   const [adding, setAdding] = useState('')
   const [per, setPer] = useState(PER_TYPE)
@@ -2977,16 +3003,10 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     const types = targets.map((t) => `${t.type}=${cleanWhy(t.why) || (attachment.kind === 'resume' ? 'people with this experience' : 'these services')}`).join('; ')
     onPick(`find customers for my ${attachment.kind} near ${area} +${km} km per: ${per} types: ${types}`)
   }
-  const [kind, setKind] = useState(attachment?.kind || 'resume')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const inputRef = useRef(null)
-  useEffect(() => { if (attachment) setKind(attachment.kind) }, [attachment])
-
-  function pickKind(k) {
-    setKind(k)
-    if (attachment && attachment.kind !== k) onChange({ ...attachment, kind: k, analysis: null })
-  }
+  function pickKind(k) { setMsg(''); onKind?.(k) }
 
   async function upload(file) {
     setMsg('')
@@ -3026,11 +3046,14 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   const who = kind === 'resume' ? 'HR first, then the general manager or administrator' : 'the general manager or administrator (not HR)'
   return (
     <div className="search-help portfolio-box">
-      <span className="sub"><strong>Portfolio</strong>: send a resume or a company portfolio with this search (optional)</span>
-      <div className="chips" role="radiogroup" aria-label="What are you sending?">
-        {[['resume', 'Resume / CV'], ['portfolio', 'Company portfolio']].map(([k, label]) => (
+      <span className="sub"><strong>Portfolio</strong>: your resume and your company profile, kept separately. Pick which one to send with this search.</span>
+      <div className="file-slots" role="radiogroup" aria-label="What are you sending?">
+        {[['resume', 'Resume / CV'], ['portfolio', 'Company profile']].map(([k, label]) => (
           <button key={k} type="button" role="radio" aria-checked={kind === k} disabled={disabled || busy}
-            className={kind === k ? 'chip chip-on' : 'chip'} onClick={() => pickKind(k)}>{label}</button>
+            className={kind === k ? 'file-slot file-slot-on' : 'file-slot'} onClick={() => pickKind(k)}>
+            <strong>{label}</strong>
+            <span className="sub">{files[k]?.name ? `📎 ${files[k].name}` : 'Not uploaded yet'}</span>
+          </button>
         ))}
       </div>
       <p className="sub">The agent looks for {who} at each company it finds.</p>
@@ -3043,7 +3066,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
         </p>
       ) : (
         <button type="button" className="btn btn-quiet" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
-          {busy ? 'Uploading...' : `Upload ${kind === 'resume' ? 'resume' : 'portfolio'} (PDF, Word or photo)`}
+          {busy ? 'Uploading...' : `Upload ${kind === 'resume' ? 'resume' : 'company profile'} (PDF, Word or photo)`}
         </button>
       )}
       <input ref={inputRef} type="file" accept={FILE_TYPES} hidden onChange={(e) => upload(e.target.files?.[0])} />

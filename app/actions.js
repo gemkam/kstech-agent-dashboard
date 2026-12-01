@@ -242,7 +242,10 @@ export async function rewriteFileEmails({ clientId, attachment }) {
   if (error) return { error: 'Could not load the emails.' }
   const isFileEmail = (o) => o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')
   let done = 0
-  for (const o of (rows || []).filter(isFileEmail)) {
+  // only emails of this file's kind: a resume never goes into a company email, or the other way round
+  const sameKind = (o) => o.file_kind ? o.file_kind === file.kind
+    : file.kind === 'resume' ? /\bCV\b|resume|apply/i.test(o.message_draft || '') : /company profile/i.test(o.message_draft || '')
+  for (const o of (rows || []).filter(isFileEmail).filter(sameKind)) {
     const l = o.leads || {}
     if (!l.business_name) continue
     const type = String(l.category || '').replace(/_/g, ' ')
