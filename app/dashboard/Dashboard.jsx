@@ -731,6 +731,13 @@ export default function Dashboard({
   const setup = mailboxProgress(mailbox)
   const drafts = outreach.filter((o) => o.status === 'draft')
   const approved = outreach.filter((o) => o.status === 'approved')
+  // Approvals in two tabs: company emails (portfolio, offers) and resume emails (job applications)
+  const [apTab, setApTab] = useState('company')
+  const inTab = (o) => (apTab === 'resume') === isResumeMsg(o)
+  const tabDrafts = isDemo ? drafts : drafts.filter(inTab)
+  const tabApproved = isDemo ? approved : approved.filter(inTab)
+  const apCounts = { company: drafts.filter((o) => !isResumeMsg(o)).length, resume: drafts.filter(isResumeMsg).length }
+  const apSent = { company: approved.filter((o) => !isResumeMsg(o)).length, resume: approved.filter(isResumeMsg).length }
 
   const statusCounts = useMemo(() => {
     const c = {}
@@ -867,8 +874,12 @@ export default function Dashboard({
 
   const approvalsPanel = (
     <Approvals
-      drafts={drafts}
-      approved={approved}
+      drafts={tabDrafts}
+      approved={tabApproved}
+      tab={isDemo ? null : apTab}
+      onTab={setApTab}
+      tabCounts={apCounts}
+      tabApproved={apSent}
       leadById={leadById}
       isAdmin={isAdmin}
       onOpen={setOpenId}
@@ -1061,7 +1072,7 @@ export default function Dashboard({
           mode={emailFor === 'all' || emailFor === 'rejectAll' ? emailFor : 'single'}
           lead={emailFor === 'all' ? null : leadById[emailFor]}
           leadOutreach={emailFor === 'all' ? [] : outreachByLead[emailFor] || []}
-          drafts={drafts}
+          drafts={emailFor === 'all' || emailFor === 'rejectAll' ? tabDrafts : drafts}
           leadById={leadById}
           isDemo={isDemo}
           demoStep={demoStep}
@@ -1972,7 +1983,12 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
   )
 }
 
-function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, files = {}, onRewritten }) {
+// Resume emails (job applications) vs company emails (portfolio, offers, normal leads)
+function isResumeMsg(o) {
+  return o.file_kind === 'resume' || (!o.file_kind && /please find my cv|my full cv|apply for any suitable position|application to /i.test(`${o.subject || ''} ${o.message_draft || ''}`))
+}
+
+function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, files = {}, onRewritten, tab, onTab, tabCounts = {}, tabApproved = {} }) {
   const [rwMsg, setRwMsg] = useState('')
   const [rwPending, startRw] = useTransition()
   const fileEmails = [...drafts, ...approved].filter((o) => o.channel === 'email' && (o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')))
@@ -1995,8 +2011,18 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
 
   return (
     <section id="sec-approvals" className={focus ? 'panel approvals focus' : 'panel approvals'} aria-label="Emails waiting for approval">
+      {tab && (
+        <div className="ap-tabs" role="tablist" aria-label="Kind of email">
+          {[['company', 'Company emails'], ['resume', 'Resume emails']].map(([k, l]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'ap-tab ap-tab-on' : 'ap-tab'} onClick={() => onTab(k)}>
+              {l} <span className="count">{tabCounts[k] || 0}</span>
+              {tabApproved[k] ? <span className="sub"> · {tabApproved[k]} ready to send</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="panel-head">
-        <h2>Waiting for your approval <span className="count">{drafts.length}</span></h2>
+        <h2>{tab === 'resume' ? 'Resume emails' : tab === 'company' ? 'Company emails' : 'Waiting for your approval'} <span className="count">{drafts.length}</span></h2>
         {onePerLead(drafts).length > 1 && (
           <span className="head-actions">
             <button className="btn btn-quiet" onClick={onApproveAll}>
