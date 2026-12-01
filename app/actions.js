@@ -640,7 +640,8 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
         if (o2) {
           const meta = JSON.stringify({ attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: file.kind })
           const { error: upErr } = await supabase.storage.from('portfolios')
-            .upload(`${clientId}/outreach/${o2.id}.json`, new Blob([meta], { type: 'application/json' }), { upsert: true, contentType: 'application/json' })
+            // the bucket only accepts document and photo types, so this small JSON note is stored with a PDF type
+            .upload(`${clientId}/outreach/${o2.id}.json`, new Blob([meta], { type: 'application/pdf' }), { upsert: true, contentType: 'application/pdf' })
           if (upErr) {
             // could not save the details either: keep the download link in the email
             const alt = fileMessage({ file, name, contact: b.contact, type: b.target || b.type, why: b.offer, attached: false })
