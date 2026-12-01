@@ -16,6 +16,8 @@ import {
   markSent,
   sendEmailNow,
   mailReady,
+  addMailAccount,
+  removeMailAccount,
   startAgentRun,
   finishAgentRun,
   demoAction,
@@ -1092,7 +1094,8 @@ export default function Dashboard({
             <div className="grid">
               <div className="side">
                 {activityPanel}
-                {mailboxPanel}
+                {isAdmin && !isDemo && <EmailAccounts />}
+              {mailboxPanel}
                 {followupsPanel}
               </div>
               <div className="main-col">{leadsPanel}</div>
@@ -2143,18 +2146,99 @@ function whatsappLink(lead, o) {
   return `https://wa.me/${num}?text=${encodeURIComponent(o.message_draft || '')}`
 }
 
-// Asked once per page: can the dashboard send by itself from its Gmail?
+// Asked once per page: which accounts can send by themselves (Gmail in Vercel + Settings > Email accounts)
 let mailReadyPromise = null
+const mailListeners = new Set()
+function reloadMail() {
+  mailReadyPromise = mailReady().catch(() => ({ ready: false, accounts: [] }))
+  mailReadyPromise.then((x) => mailListeners.forEach((f) => f(x)))
+}
 function useMailReady(isAdmin) {
   const [r, setR] = useState(null)
   useEffect(() => {
     if (!isAdmin) return
-    mailReadyPromise ||= mailReady().catch(() => ({ ready: false }))
-    let live = true
-    mailReadyPromise.then((x) => { if (live) setR(x) })
-    return () => { live = false }
+    mailListeners.add(setR)
+    if (!mailReadyPromise) reloadMail()
+    else mailReadyPromise.then(setR)
+    return () => { mailListeners.delete(setR) }
   }, [isAdmin])
   return r
+}
+const SEND_FROM_KEY = 'kst-send-from'
+function savedFrom() { try { return localStorage.getItem(SEND_FROM_KEY) || '' } catch { return '' } }
+
+// Settings: connect more than one mailbox to send from (email + app password)
+const MAIL_PROVIDERS = [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail / Microsoft 365'], ['yahoo', 'Yahoo'], ['zoho', 'Zoho'], ['other', 'Other (company email)']]
+function EmailAccounts() {
+  const mail = useMailReady(true)
+  const [open, setOpen] = useState(false)
+  const [f, setF] = useState({ provider: 'gmail', email: '', password: '', displayName: '', host: '', port: '587' })
+  const [msg, setMsg] = useState('')
+  const [pending, startTransition] = useTransition()
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  function save() {
+    setMsg('')
+    startTransition(async () => {
+      const r = await addMailAccount(f)
+      if (r?.error) { setMsg(r.error); return }
+      setMsg(`Connected ${f.email}. It is now in the "Send from" list.`)
+      setF({ ...f, email: '', password: '', displayName: '' }); setOpen(false); reloadMail()
+    })
+  }
+  function remove(a) {
+    startTransition(async () => {
+      const r = await removeMailAccount({ id: a.id })
+      setMsg(r?.error || `Removed ${a.email}.`); reloadMail()
+    })
+  }
+  const help = f.provider === 'gmail' ? 'Gmail: turn on 2-Step Verification, then myaccount.google.com > App passwords > create one. Paste the 16 letters here.'
+    : f.provider === 'outlook' ? 'Outlook: account.microsoft.com > Security > Advanced options > App passwords (needs two-step verification).'
+    : f.provider === 'other' ? 'Ask your email host for the SMTP server and port (often 465 or 587).'
+    : 'Create an app password in your mailbox security settings and paste it here.'
+  return (
+    <section className="panel email-accounts">
+      <h2>Email accounts</h2>
+      <p className="muted small">Approved emails go out from these with Send now. Add as many as you like and pick one per email.</p>
+      {!mail && <p className="muted small">Loading...</p>}
+      {mail && (
+        <ul className="acct-list">
+          {mail.accounts.map((a) => (
+            <li key={a.id}>
+              <span><strong>{a.email}</strong>{a.display_name ? ` (${a.display_name})` : ''}{a.id === 'env' ? ', set in Vercel' : ''}</span>
+              {a.id !== 'env' && <button type="button" className="link-btn small" disabled={pending} onClick={() => remove(a)}>Remove</button>}
+            </li>
+          ))}
+          {mail.accounts.length === 0 && <li className="muted small">No account connected yet.</li>}
+        </ul>
+      )}
+      {mail && !mail.tableReady && <p className="error">Run the email accounts SQL in Supabase once to add more accounts.</p>}
+      {mail && !mail.canAdd && <p className="error">Add MAIL_SECRET in Vercel (any long random text) and redeploy to add accounts.</p>}
+      {!open ? (
+        <button type="button" className="btn btn-quiet" onClick={() => { setOpen(true); setMsg('') }}>+ Add email account</button>
+      ) : (
+        <div className="acct-form">
+          <select value={f.provider} onChange={set('provider')} aria-label="Email provider">
+            {MAIL_PROVIDERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <input type="email" value={f.email} onChange={set('email')} placeholder="Email address" autoComplete="off" />
+          <input type="password" value={f.password} onChange={set('password')} placeholder="App password (not your normal password)" autoComplete="new-password" />
+          <input value={f.displayName} onChange={set('displayName')} placeholder="Sender name (optional), e.g. KS TECH LLC" maxLength={80} />
+          {f.provider === 'other' && (
+            <span className="inline-fields">
+              <input value={f.host} onChange={set('host')} placeholder="SMTP server, e.g. mail.yourcompany.com" />
+              <input value={f.port} onChange={set('port')} placeholder="Port" inputMode="numeric" style={{ maxWidth: '6rem' }} />
+            </span>
+          )}
+          <p className="sub">{help}</p>
+          <div className="edit-actions">
+            <button type="button" className="btn btn-brass" disabled={pending || !f.email || !f.password} onClick={save}>{pending ? 'Testing and saving...' : 'Test and connect'}</button>
+            <button type="button" className="link-btn small" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {msg && <p className={/^(Connected|Removed)/.test(msg) ? 'ok' : 'error'} role="status">{msg}</p>}
+    </section>
+  )
 }
 
 function ApprovedRow({ o, lead, isAdmin }) {
@@ -2163,6 +2247,10 @@ function ApprovedRow({ o, lead, isAdmin }) {
   const [opened, setOpened] = useState(false)
   const mail = useMailReady(isAdmin)
   const direct = isAdmin && mail?.ready && o.channel === 'email' && lead?.email
+  const accounts = mail?.accounts || []
+  const [from, setFrom] = useState('')
+  useEffect(() => { const f = savedFrom(); setFrom(accounts.some((a) => a.id === f) ? f : accounts[0]?.id || '') }, [mail])
+  const fromEmail = accounts.find((a) => a.id === from)?.email
 
   function done(fn) {
     setError('')
@@ -2177,7 +2265,8 @@ function ApprovedRow({ o, lead, isAdmin }) {
       <span className="approved-info">
         <span className="biz">{lead?.business_name || 'Lead'}</span>
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
-        {o.attachment_name && <span className="sub">Attached: {o.attachment_name}{direct && mail?.from ? `, sent from ${mail.from}` : ''}</span>}
+        {o.attachment_name && <span className="sub">Attached: {o.attachment_name}</span>}
+        {direct && fromEmail && accounts.length === 1 && <span className="sub">Sends from {fromEmail}</span>}
       </span>
       <span className="approved-actions">
         {o.channel === 'whatsapp' && (lead?.whatsapp || lead?.phone) ? (
@@ -2185,9 +2274,17 @@ function ApprovedRow({ o, lead, isAdmin }) {
             Send on WhatsApp{o.language === 'ur' ? ' (Urdu)' : ''}
           </a>
         ) : direct ? (
-          <button className="btn btn-primary" disabled={pending} onClick={() => done(sendEmailNow)}>
-            {pending ? 'Sending...' : `Send now${o.attachment_name ? ' with file' : ''}`}
-          </button>
+          <>
+            {accounts.length > 1 && (
+              <select value={from} aria-label="Send from" disabled={pending}
+                onChange={(e) => { setFrom(e.target.value); try { localStorage.setItem(SEND_FROM_KEY, e.target.value) } catch { /* ignore */ } }}>
+                {accounts.map((a) => <option key={a.id} value={a.id}>From {a.email}</option>)}
+              </select>
+            )}
+            <button className="btn btn-primary" disabled={pending} onClick={() => done(({ id }) => sendEmailNow({ id, accountId: from }))}>
+              {pending ? 'Sending...' : `Send now${o.attachment_name ? ' with file' : ''}`}
+            </button>
+          </>
         ) : lead?.email ? (
           <a className="btn btn-quiet" href={mailtoLink(lead, o)} onClick={() => setOpened(true)}>
             Send from my email

@@ -85,19 +85,80 @@ export async function markSent({ id }) {
   return { ok: true }
 }
 
-// Is the dashboard's own Gmail sending switched on? (GMAIL_USER and GMAIL_APP_PASSWORD in Vercel)
-export async function mailReady() {
-  return { ready: Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD), from: process.env.GMAIL_USER || null }
+async function isAdminUser(supabase) {
+  const { data: { user: me } } = await supabase.auth.getUser()
+  if (!me) return false
+  const { data: prof } = await supabase.from('profiles').select('role').eq('user_id', me.id).single()
+  return prof?.role === 'admin'
 }
 
-// Admin: send an approved email straight from the dashboard's Gmail, with its file attached, then record it as sent
-export async function sendEmailNow({ id }) {
-  const user = process.env.GMAIL_USER, pass = process.env.GMAIL_APP_PASSWORD
-  if (!user || !pass) return { error: 'Email sending is not set up yet (GMAIL_USER and GMAIL_APP_PASSWORD in Vercel).' }
+// Sending accounts: the one in Vercel (GMAIL_USER) plus any added on Settings > Email accounts
+export async function mailReady() {
   const supabase = createClient()
-  const { data: { user: me } } = await supabase.auth.getUser()
-  const { data: prof } = me ? await supabase.from('profiles').select('role').eq('user_id', me.id).single() : { data: null }
-  if (prof?.role !== 'admin') return { error: 'Only admins can send emails.' }
+  if (!(await isAdminUser(supabase))) return { ready: false, accounts: [] }
+  const { envAccount, canStore } = await import('@/lib/mailAccounts')
+  const env = envAccount()
+  const { data } = await supabase.from('mail_accounts').select('id, email, display_name, provider').order('created_at')
+  const accounts = [...(env ? [{ id: 'env', email: env.email, display_name: null, provider: 'gmail' }] : []), ...(data || [])]
+  return { ready: accounts.length > 0, accounts, canAdd: canStore(), tableReady: Array.isArray(data) }
+}
+
+// Admin: connect another mailbox (email + app password). The connection is tested before it is saved.
+export async function addMailAccount({ email, password, provider, displayName, host, port }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can add email accounts.' }
+  const { PROVIDERS, canStore, encrypt, makeTransport } = await import('@/lib/mailAccounts')
+  if (!canStore()) return { error: 'Add MAIL_SECRET in Vercel first (any long random text), then redeploy.' }
+  const addr = clean(email, 120)?.toLowerCase()
+  const pass = String(password || '').replace(/\s+/g, '')
+  if (!addr || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(addr)) return { error: 'Enter a valid email address.' }
+  if (!pass) return { error: 'Enter the app password.' }
+  const p = PROVIDERS[provider]
+  const smtp = p ? { host: p.host, port: p.port } : { host: clean(host, 120), port: Number(port) || 587 }
+  if (!smtp.host) return { error: 'Enter the SMTP server for this mailbox.' }
+  try {
+    const t = await makeTransport({ ...smtp, user: addr, pass })
+    await t.verify()
+  } catch (e) {
+    return { error: `Could not sign in to ${addr}: ${String(e?.message || e).slice(0, 140)}. Check the app password.` }
+  }
+  const { error } = await supabase.from('mail_accounts').upsert({
+    email: addr, display_name: clean(displayName, 80), provider: p ? provider : 'other',
+    smtp_host: smtp.host, smtp_port: smtp.port, secret: encrypt(pass),
+  }, { onConflict: 'email' })
+  if (error) return { error: /relation|does not exist/i.test(error.message) ? 'Run the email accounts SQL in Supabase first.' : 'Could not save the account.' }
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+
+export async function removeMailAccount({ id }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can remove email accounts.' }
+  const { error } = await supabase.from('mail_accounts').delete().eq('id', id)
+  if (error) return { error: 'Could not remove the account.' }
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+
+// Admin: send an approved email from the chosen account, with its file attached, then record it as sent
+export async function sendEmailNow({ id, accountId }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can send emails.' }
+  const { envAccount, decrypt, makeTransport } = await import('@/lib/mailAccounts')
+  let acc = null
+  if (!accountId || accountId === 'env') acc = envAccount()
+  if (!acc && accountId !== 'env') {
+    let q = supabase.from('mail_accounts').select('id, email, display_name, smtp_host, smtp_port, secret')
+    q = accountId ? q.eq('id', accountId) : q.order('created_at').limit(1)
+    const { data } = await q
+    const r = data?.[0]
+    if (r) {
+      try { acc = { email: r.email, display_name: r.display_name, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) } }
+      catch { return { error: 'Could not unlock this account. MAIL_SECRET may have changed; add the account again.' } }
+    }
+  }
+  if (!acc) return { error: 'No sending account. Add one on Settings > Email accounts.' }
+
   const { data: o, error } = await supabase.from('outreach').select('*, leads(business_name, email, do_not_contact)').eq('id', id).single()
   if (error || !o) return { error: 'Email not found.' }
   if (o.status !== 'approved') return { error: o.status === 'sent' ? 'Already sent.' : 'Approve this email first.' }
@@ -114,18 +175,14 @@ export async function sendEmailNow({ id }) {
     if (!res.ok) return { error: 'The attached file could not be opened. Upload it again.' }
     attachments.push({ filename: o.attachment_name || 'attachment.pdf', content: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || undefined })
   }
-  const nodemailer = (await import('nodemailer')).default
-  const transport = nodemailer.createTransport({ service: 'gmail', auth: { user, pass } })
-  // BCC (e.g. your partner) on company emails only, not on job applications
-  const bcc = o.file_kind !== 'resume' && process.env.MAIL_BCC ? process.env.MAIL_BCC : undefined
+  const name = o.sender_name || acc.display_name
   try {
-    await transport.sendMail({
-      from: o.sender_name ? { name: o.sender_name, address: user } : user,
-      to, bcc, subject: o.subject || '', text: o.message_draft || '', attachments,
-    })
+    const t = await makeTransport({ host: acc.host, port: acc.port, user: acc.email, pass: acc.pass })
+    await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject: o.subject || '', text: o.message_draft || '', attachments })
   } catch (e) {
-    return { error: `Gmail did not send it: ${String(e?.message || e).slice(0, 160)}` }
+    return { error: `${acc.email} did not send it: ${String(e?.message || e).slice(0, 160)}` }
   }
+  await supabase.from('agent_events').insert({ client_id: o.client_id, kind: 'send', message: `Sent from ${acc.email}` })
   return markSent({ id })
 }
 
