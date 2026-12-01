@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { geocode, fetchOverpassOn } from '@/lib/liveSearch'
 import { findEmail } from '@/lib/emailFinder'
 import { searchYellowPagesOn } from '@/lib/yellowPages'
+import { analyzeFile } from '@/lib/fileAnalysis'
 
 // Server side of the live map search. Signed-in users only.
 export const maxDuration = 60
@@ -34,6 +35,14 @@ export async function POST(request) {
     if (body.action === 'email') {
       const r = await findEmail({ name: String(body.name || '').slice(0, 120), website: body.website ? String(body.website).slice(0, 300) : null, area: String(body.area || '').slice(0, 80), role: ['resume', 'portfolio'].includes(body.role) ? body.role : null })
       return NextResponse.json(r)
+    }
+    // Read an uploaded resume / portfolio and suggest the niche and target companies
+    if (body.action === 'analyze') {
+      const url = String(body.url || '')
+      const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
+      if (!url.startsWith(base) || url.length > 500) return NextResponse.json({ error: 'Only files uploaded here can be read.' }, { status: 400 })
+      const kind = body.kind === 'portfolio' ? 'portfolio' : 'resume'
+      return NextResponse.json(await analyzeFile({ url, kind }))
     }
     // Which extra sources have keys set in Vercel (no key values are sent)
     if (body.action === 'sources') {

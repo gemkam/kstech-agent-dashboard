@@ -1018,3 +1018,7 @@ h2 { font-size: 1.15rem; }
 .portfolio-box .chip { cursor: pointer; }
 .portfolio-box textarea { width: 100%; max-width: 28rem; font: inherit; }
 .portfolio-box .btn { align-self: flex-start; }
+.file-analysis { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.7rem; border: 1px solid var(--hair-2); border-radius: 12px; max-width: 32rem; }
+.file-analysis p { margin: 0; }
+.file-analysis select { max-width: 28rem; }
+.target-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }

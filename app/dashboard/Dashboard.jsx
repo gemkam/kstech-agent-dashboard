@@ -1922,7 +1922,9 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
       )}
 
       {canSearch && isAdmin && !isDemo && (
-        <PortfolioBox client={client} attachment={attachment} onChange={onAttachment} disabled={pending || searching} />
+        <PortfolioBox client={client} attachment={attachment} onChange={onAttachment} disabled={pending || searching}
+          area={(client.base_area || 'Al Khuwair').split(',')[0]} km={radius || 5} searching={searching} onStop={onStop}
+          onPick={(q) => { setText(q); setError(''); startTransition(async () => { await onSearch(q) }) }} />
       )}
       {canSearch && isAdmin && !isDemo && (
         <SearchHelp
@@ -2742,7 +2744,37 @@ function defaultSignature(client, kind) {
   return client.name || ''
 }
 
-function PortfolioBox({ client, attachment, onChange, disabled }) {
+// Reasons go inside the search text, so keep them free of the characters the search reads
+const cleanWhy = (w) => String(w || '').replace(/[;=+]/g, ',').replace(/\d+\s*(km|kilo)/gi, '').replace(/\s+/g, ' ').trim().slice(0, 100)
+
+async function analyzeUpload(a) {
+  const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'analyze', url: a.url, kind: a.kind }) })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok && !d.error) d.error = `Could not read the file (HTTP ${res.status})`
+  return d
+}
+
+function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick }) {
+  const [analyzing, setAnalyzing] = useState(false)
+  const [adding, setAdding] = useState('')
+  const [per, setPer] = useState(PER_TYPE)
+  async function analyze(a) {
+    setAnalyzing(true); setMsg('')
+    try {
+      const r = await analyzeUpload(a)
+      if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
+      else onChange({ ...a, analysis: { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets } })
+    } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
+    setAnalyzing(false)
+  }
+  const an = attachment?.analysis
+  const targets = an?.targets || []
+  const setTargets = (list) => onChange({ ...attachment, analysis: { ...(an || {}), targets: list } })
+  const cap = (t) => t[0].toUpperCase() + t.slice(1)
+  function startSearch() {
+    const types = targets.map((t) => `${t.type}=${cleanWhy(t.why) || (attachment.kind === 'resume' ? 'Could hire for this field' : 'Could buy these services')}`).join('; ')
+    onPick(`find customers for my ${attachment.kind} near ${area} +${km} km per: ${per} types: ${types}`)
+  }
   const [kind, setKind] = useState(attachment?.kind || 'resume')
   const [signature, setSignature] = useState(attachment?.signature ?? defaultSignature(client, attachment?.kind || 'resume'))
   const [busy, setBusy] = useState(false)
@@ -2753,7 +2785,7 @@ function PortfolioBox({ client, attachment, onChange, disabled }) {
   function pickKind(k) {
     setKind(k)
     if (!attachment) setSignature(defaultSignature(client, k))
-    else onChange({ ...attachment, kind: k })
+    else if (attachment.kind !== k) onChange({ ...attachment, kind: k, analysis: null })
   }
 
   async function upload(file) {
@@ -2770,8 +2802,11 @@ function PortfolioBox({ client, attachment, onChange, disabled }) {
       const { error } = await supabase.storage.from('portfolios').upload(path, file, { contentType: file.type || undefined, upsert: false })
       if (error) throw error
       const { data } = supabase.storage.from('portfolios').getPublicUrl(path)
-      onChange({ kind, name: file.name, url: data.publicUrl, path, signature })
-      setMsg('Uploaded. Now run a search: the agent finds the right person at each company.')
+      const a = { kind, name: file.name, url: data.publicUrl, path, signature }
+      onChange(a)
+      setBusy(false)
+      await analyze(a)
+      return
     } catch (e) {
       setMsg(/bucket/i.test(String(e?.message)) ? 'File storage is not set up yet. Run the portfolios SQL in Supabase once, then try again.' : `Upload failed: ${String(e?.message || 'try again').slice(0, 120)}`)
     }
@@ -2811,6 +2846,61 @@ function PortfolioBox({ client, attachment, onChange, disabled }) {
         </button>
       )}
       <input ref={inputRef} type="file" accept={FILE_TYPES} hidden onChange={(e) => upload(e.target.files?.[0])} />
+      {attachment && analyzing && <p className="empty">Reading your {attachment.kind === 'resume' ? 'resume' : 'portfolio'} and choosing the right companies...</p>}
+      {attachment && !analyzing && !an && (
+        <button type="button" className="btn btn-quiet" disabled={disabled} onClick={() => analyze(attachment)}>
+          Analyze my {attachment.kind === 'resume' ? 'resume' : 'portfolio'}
+        </button>
+      )}
+      {attachment && !analyzing && an && (
+        <div className="file-analysis">
+          {an.error
+            ? <p className="error">{an.error}</p>
+            : <>
+                <p><strong>Niche: {an.niche}</strong></p>
+                {an.summary && <p className="sub">{an.summary}</p>}
+                <p className="sub">{attachment.kind === 'resume' ? 'Companies that could hire you' : 'Companies that could buy from you'} (checked by {an.how === 'AI' ? 'AI' : 'keywords'}). Remove or add before searching:</p>
+              </>}
+          {targets.length > 0 && (
+            <ul className="target-list">
+              {targets.map((t) => (
+                <li key={t.type}>
+                  <span className="chip chip-on">{cap(t.type)}
+                    <button type="button" className="chip-x" disabled={disabled || targets.length <= 1} aria-label={`Remove ${t.type}`}
+                      onClick={() => setTargets(targets.filter((x) => x.type !== t.type))}>×</button>
+                  </span>
+                  <span className="sub"> {t.why}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {targets.length < MAX_TYPES && (
+            <select value={adding} disabled={disabled} aria-label="Add a type of company"
+              onChange={(e) => { const v = e.target.value; if (v) setTargets([...targets, { type: v, why: '' }]); setAdding('') }}>
+              <option value="">+ Add a type of company...</option>
+              {BUYER_TYPES.filter((b) => !targets.some((t) => t.type === b)).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
+            </select>
+          )}
+          {targets.length > 0 && (
+            <>
+              <label className="audience-pick">
+                <span className="sub">Companies per type ({targets.length * per} in total)</span>
+                <select value={per} disabled={disabled} onChange={(e) => setPer(Number(e.target.value))} aria-label="Companies per type">
+                  {PER_TYPE_OPTIONS.map((n) => <option key={n} value={n}>{n} per type</option>)}
+                </select>
+              </label>
+              <div className="search-buttons">
+                <button type="button" className="btn btn-brass" disabled={disabled} onClick={startSearch}>
+                  {searching ? 'Searching...' : `Find these companies near ${area}`}
+                </button>
+                {searching && <button type="button" className="btn btn-stop" onClick={onStop}>Stop search</button>}
+              </div>
+              <p className="sub">Nothing is sent yet. You save the companies you want, then approve each email.</p>
+            </>
+          )}
+          <button type="button" className="link-btn small" disabled={disabled} onClick={() => analyze(attachment)}>Analyze again</button>
+        </div>
+      )}
       <label className="audience-pick">
         <span className="sub">Sign the email with</span>
         <textarea rows={kind === 'resume' ? 2 : 5} value={signature} disabled={disabled || busy} maxLength={400}
