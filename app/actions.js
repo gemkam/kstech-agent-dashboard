@@ -389,7 +389,7 @@ function cleanAttachment(a) {
   if (!url.startsWith(base) || url.length > 500) return null
   const an = a.analysis || {}
   return {
-    kind: a.kind, url, fileName: clean(a.name, 120) || 'file', signature: clean(a.signature, 400),
+    kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
     highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean).slice(0, 4),
   }
@@ -411,31 +411,34 @@ const lowFirst = (t) => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) 
 
 // A short cover letter for each company: its name, its type, why it fits, and the points from the file
 function fileMessage({ file, name, contact, type, why, attached = true }) {
-  const sign = file.signature || file.person || '[your name]'
-  const who = file.person || sign.split('\n')[0]
+  // no signature block: the email ends with the name from the file only
+  const who = file.person || ''
+  const bye = who ? `Best regards,\n${who}` : 'Best regards'
   const dear = contact === 'HR' ? 'Dear Hiring Team' : contact === 'General manager' ? 'Dear General Manager' : contact === 'Administrator' ? 'Dear Administrator' : 'Dear Sir or Madam'
   const kindOf = oneOf(type)
   const reason = lowFirst(String(why || '').replace(/\.$/, '').replace(/^(needs|hires)\s+/i, '').trim())
   const points = file.highlights.length ? `\n${file.highlights.map((h) => `- ${h.replace(/\.$/, '')}`).join('\n')}` : ''
   const head = file.headline ? lowFirst(file.headline.replace(/^an? /i, '')) : ''
+  const aHead = head ? `${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''
   if (file.kind === 'resume') {
+    const intro = who ? `My name is ${who}${aHead ? `, ${aHead}` : ''}. ` : aHead ? `I am ${aHead}. ` : ''
     const fit = kindOf && reason
       ? `As ${kindOf}, ${name} needs ${reason}, and my background matches this well.`
       : `I believe my background can add real value to ${name}.`
     return {
-      subject: `Application to ${name}${file.headline ? `: ${file.headline}` : ''}, ${who}`.slice(0, 190),
-      body: `${dear},\n\nGood day. My name is ${who}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. I am writing to apply for any suitable position at ${name}, now or in the future.\n\n${fit}${points ? `\n\nIn brief:${points}` : ''}\n\n${attached ? 'Please find my CV attached.' : `My full CV is here:\n${file.url}`}\n\nI would be glad to meet or speak at a time that suits you. Thank you for your time.\n\nBest regards,\n${sign}`,
-      short: `Good day. I am ${who}${head ? `, ${head}` : ''}. I would like to apply for any suitable position at ${name}. My CV:\n${file.url}\n\n${who}`,
+      subject: `Application to ${name}${file.headline ? `: ${file.headline}` : ''}${who ? `, ${who}` : ''}`.slice(0, 190),
+      body: `${dear},\n\nGood day. ${intro}I am writing to apply for any suitable position at ${name}, now or in the future.\n\n${fit}${points ? `\n\nIn brief:${points}` : ''}\n\n${attached ? 'Please find my CV attached.' : `My full CV is here:\n${file.url}`}\n\nI would be glad to meet or speak at a time that suits you. Thank you for your time.\n\n${bye}`,
+      short: `Good day. ${intro}I would like to apply for any suitable position at ${name}. My CV:\n${file.url}${who ? `\n\n${who}` : ''}`,
     }
   }
-  const company = file.person || sign.split('\n')[0]
   const fit = kindOf && reason
     ? `As ${kindOf}, ${name} relies on ${reason}, and this is exactly what we provide.`
     : `We believe our services can support ${name}.`
+  const intro = who ? `We are ${who}${aHead ? `, ${aHead}` : ''}. ` : ''
   return {
-    subject: `${company} for ${name}${file.niche ? `: ${file.niche}` : ''}`.slice(0, 190),
-    body: `${dear},\n\nGood day. We are ${company}${head ? `, ${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''}. ${fit}${points ? `\n\nWhat we offer:${points}` : ''}\n\n${attached ? 'Please find our company profile attached.' : `Our full company profile is here:\n${file.url}`}\n\nWe would welcome a short meeting to see how we can support your team.\n\nBest regards,\n${sign}`,
-    short: `Good day. We are ${company}. ${fit} Our company profile:\n${file.url}\n\n${sign.split('\n')[0]}`,
+    subject: `${who ? `${who} for ` : 'Company profile for '}${name}${file.niche ? `: ${file.niche}` : ''}`.slice(0, 190),
+    body: `${dear},\n\nGood day. ${intro}${fit}${points ? `\n\nWhat we offer:${points}` : ''}\n\n${attached ? 'Please find our company profile attached.' : `Our full company profile is here:\n${file.url}`}\n\nWe would welcome a short meeting to see how we can support your team.\n\n${bye}`,
+    short: `Good day. ${intro}${fit} Our company profile:\n${file.url}${who ? `\n\n${who}` : ''}`,
   }
 }
 
@@ -564,7 +567,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
       }
       // the file goes with the email as a real attachment (needs the attachment columns, see supabase/2026-12-02_attachments.sql)
       let { error: fErr } = await supabase.from('outreach').insert(channel === 'email'
-        ? { ...row, attachment_url: file.url, attachment_name: file.fileName, sender_name: file.kind === 'resume' ? (file.person || null) : (file.signature || '').split('\n')[0] || null, file_kind: file.kind }
+        ? { ...row, attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: file.kind }
         : row)
       if (fErr && channel === 'email') {
         // columns not added yet: keep the download link in the email instead

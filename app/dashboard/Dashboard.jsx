@@ -2763,12 +2763,6 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
 const FILE_TYPES = '.pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp'
 const MAX_FILE_MB = 10
 
-function defaultSignature(client, kind) {
-  if (kind === 'resume') return ''
-  if (client.slug === 'kstech') return 'Kamran Zia Siddiquee\nFounder KS TECH LLC\nAl Khuwair 33\nContact: +968 9731 2049\nEmail: kzstech000@gmail.com'
-  return client.name || ''
-}
-
 // Reasons go inside the search text, so keep them free of the characters the search reads
 const cleanWhy = (w) => String(w || '').replace(/[;=+]/g, ',').replace(/\d+\s*(km|kilo)/gi, '').replace(/\s+/g, ' ').trim().slice(0, 100)
 
@@ -2789,9 +2783,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       const r = await analyzeUpload(a)
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
       else {
-        // sign with the name and contact from the file when nothing was typed
-        const sig = (a.signature || '').trim() || [r.person, r.phone, r.email].filter(Boolean).join('\n')
-        onChange({ ...a, signature: sig, analysis: { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
+        onChange({ ...a, analysis: { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
           person: r.person, headline: r.headline, highlights: r.highlights || [] } })
       }
     } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
@@ -2806,16 +2798,14 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     onPick(`find customers for my ${attachment.kind} near ${area} +${km} km per: ${per} types: ${types}`)
   }
   const [kind, setKind] = useState(attachment?.kind || 'resume')
-  const [signature, setSignature] = useState(attachment?.signature ?? defaultSignature(client, attachment?.kind || 'resume'))
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const inputRef = useRef(null)
-  useEffect(() => { if (attachment) { setKind(attachment.kind); setSignature(attachment.signature || '') } }, [attachment])
+  useEffect(() => { if (attachment) setKind(attachment.kind) }, [attachment])
 
   function pickKind(k) {
     setKind(k)
-    if (!attachment) setSignature(defaultSignature(client, k))
-    else if (attachment.kind !== k) onChange({ ...attachment, kind: k, analysis: null })
+    if (attachment && attachment.kind !== k) onChange({ ...attachment, kind: k, analysis: null })
   }
 
   async function upload(file) {
@@ -2832,7 +2822,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       const { error } = await supabase.storage.from('portfolios').upload(path, file, { contentType: file.type || undefined, upsert: false })
       if (error) throw error
       const { data } = supabase.storage.from('portfolios').getPublicUrl(path)
-      const a = { kind, name: file.name, url: data.publicUrl, path, signature }
+      const a = { kind, name: file.name, url: data.publicUrl, path }
       onChange(a)
       setBusy(false)
       await analyze(a)
@@ -2889,7 +2879,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
             : <>
                 <p><strong>Niche: {an.niche}</strong></p>
                 {an.summary && <p className="sub">{an.summary}</p>}
-                {(an.person || an.headline) && <p className="sub">{attachment.kind === 'resume' ? 'Candidate' : 'Company'}: <strong>{an.person || 'name not found, add it in the signature'}</strong>{an.headline ? `, ${an.headline}` : ''}</p>}
+                {(an.person || an.headline) && <p className="sub">{attachment.kind === 'resume' ? 'Candidate' : 'Company'}: <strong>{an.person || 'name not found, type it below'}</strong>{an.headline ? `, ${an.headline}` : ''}</p>}
                 {an.highlights?.length > 0 && (
                   <>
                     <p className="sub">Points each email will mention:</p>
@@ -2938,13 +2928,14 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           <button type="button" className="link-btn small" disabled={disabled} onClick={() => analyze(attachment)}>Analyze again</button>
         </div>
       )}
-      <label className="audience-pick">
-        <span className="sub">Sign the email with</span>
-        <textarea rows={kind === 'resume' ? 2 : 5} value={signature} disabled={disabled || busy} maxLength={400}
-          placeholder={kind === 'resume' ? 'Your full name and phone number' : 'Your name and company'}
-          onChange={(e) => setSignature(e.target.value)}
-          onBlur={() => { if (attachment && attachment.signature !== signature) onChange({ ...attachment, signature }) }} />
-      </label>
+      {attachment && an && !an.error && (
+        <label className="audience-pick">
+          <span className="sub">{attachment.kind === 'resume' ? 'Name used in the emails' : 'Company name used in the emails'}</span>
+          <input defaultValue={an.person || ''} key={`${attachment.url}-${an.person || ''}`} disabled={disabled} maxLength={80}
+            placeholder={attachment.kind === 'resume' ? 'Full name as on the resume' : 'Company name'}
+            onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.person || '')) onChange({ ...attachment, analysis: { ...an, person: v } }) }} />
+        </label>
+      )}
       {attachment && <p className="sub">The file is attached to each email. After you approve, tap Send now and it goes from your Gmail by itself.</p>}
       {msg && <p className={/fail|not set up|bigger|Use a/.test(msg) ? 'error' : 'ok'} role="status">{msg}</p>}
     </div>
