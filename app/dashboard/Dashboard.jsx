@@ -3062,6 +3062,14 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     setSavedTypes(next)
     try { localStorage.setItem(ownKey, JSON.stringify(next)) } catch { /* storage off */ }
   }
+  // custom types already in the list (added before saving existed) are saved too
+  useEffect(() => {
+    const own = targets.map((t) => t.type).filter((v) => v && !BUYER_TYPES.includes(v) && !savedTypes.includes(v))
+    if (!own.length) return
+    const next = [...new Set([...savedTypes, ...own])].sort().slice(0, 50)
+    setSavedTypes(next)
+    try { localStorage.setItem(ownKey, JSON.stringify(next)) } catch { /* storage off */ }
+  }, [targets.map((t) => t.type).join('|')]) // eslint-disable-line react-hooks/exhaustive-deps
   function forgetType(v) {
     const next = savedTypes.filter((x) => x !== v)
     setSavedTypes(next)
@@ -3188,12 +3196,14 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
               <select value={adding} disabled={disabled} aria-label="Add a type of company"
                 onChange={(e) => { const v = e.target.value; if (v) setTargets([...targets, { type: v, why: '' }]); setAdding('') }}>
                 <option value="">+ Add a type of company...</option>
-                {BUYER_TYPES.filter((b) => !targets.some((t) => t.type === b)).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
-                {savedTypes.some((b) => !targets.some((t) => t.type === b)) && (
+                {savedTypes.length > 0 && (
                   <optgroup label="Your own types">
-                    {savedTypes.filter((b) => !targets.some((t) => t.type === b)).map((b) => <option key={`own-${b}`} value={b}>{cap(b)}</option>)}
+                    {savedTypes.map((b) => { const on = targets.some((t) => t.type === b); return <option key={`own-${b}`} value={b} disabled={on}>{cap(b)}{on ? ' (added)' : ''}</option> })}
                   </optgroup>
                 )}
+                <optgroup label="All types">
+                  {BUYER_TYPES.map((b) => { const on = targets.some((t) => t.type === b); return <option key={b} value={b} disabled={on}>{cap(b)}{on ? ' (added)' : ''}</option> })}
+                </optgroup>
               </select>
               <div className="inline-fields own-type">
                 <input value={ownType} disabled={disabled} maxLength={40} placeholder="Or type your own, e.g. car workshops"
