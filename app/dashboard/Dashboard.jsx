@@ -19,6 +19,7 @@ import {
   mailReady,
   addMailAccount,
   removeMailAccount,
+  setMailPurpose,
   rewriteFileEmails,
   updateLeadEmail,
   startAgentRun,
@@ -2207,15 +2208,14 @@ function useMailReady(isAdmin) {
   }, [isAdmin])
   return r
 }
-const SEND_FROM_KEY = 'kst-send-from'
-function savedFrom() { try { return localStorage.getItem(SEND_FROM_KEY) || '' } catch { return '' } }
 
 // Settings: connect more than one mailbox to send from (email + app password)
+const PURPOSE_LABEL = { company: 'Company emails (portfolio, offers)', resume: 'Resume emails (job applications)', any: 'Any email' }
 const MAIL_PROVIDERS = [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail / Microsoft 365'], ['yahoo', 'Yahoo'], ['zoho', 'Zoho'], ['other', 'Other (company email)']]
 function EmailAccounts() {
   const mail = useMailReady(true)
   const [open, setOpen] = useState(false)
-  const [f, setF] = useState({ provider: 'gmail', email: '', password: '', displayName: '', host: '', port: '587' })
+  const [f, setF] = useState({ provider: 'gmail', email: '', password: '', displayName: '', host: '', port: '587', purpose: 'company' })
   const [msg, setMsg] = useState('')
   const [pending, startTransition] = useTransition()
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
@@ -2224,7 +2224,7 @@ function EmailAccounts() {
     startTransition(async () => {
       const r = await addMailAccount(f)
       if (r?.error) { setMsg(r.error); return }
-      setMsg(`Connected ${f.email}. It is now in the "Send from" list.`)
+      setMsg(`Connected ${f.email} for ${PURPOSE_LABEL[f.purpose].toLowerCase()}.`)
       setF({ ...f, email: '', password: '', displayName: '' }); setOpen(false); reloadMail()
     })
   }
@@ -2248,6 +2248,12 @@ function EmailAccounts() {
           {mail.accounts.map((a) => (
             <li key={a.id}>
               <span><strong>{a.email}</strong>{a.display_name ? ` (${a.display_name})` : ''}{a.id === 'env' ? ', set in Vercel' : ''}</span>
+              {a.id !== 'env' && (
+                <select value={a.purpose || 'any'} disabled={pending} aria-label={`Use ${a.email} for`}
+                  onChange={(e) => startTransition(async () => { const r = await setMailPurpose({ id: a.id, purpose: e.target.value }); setMsg(r?.error || `Saved: ${a.email} is for ${PURPOSE_LABEL[e.target.value].toLowerCase()}.`); reloadMail() })}>
+                  {Object.entries(PURPOSE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+              )}
               {a.id !== 'env' && <button type="button" className="link-btn small" disabled={pending} onClick={() => remove(a)}>Remove</button>}
             </li>
           ))}
@@ -2266,6 +2272,12 @@ function EmailAccounts() {
           <input type="email" value={f.email} onChange={set('email')} placeholder="Email address" autoComplete="off" />
           <input type="password" value={f.password} onChange={set('password')} placeholder="App password (not your normal password)" autoComplete="new-password" />
           <input value={f.displayName} onChange={set('displayName')} placeholder="Sender name (optional), e.g. KS TECH LLC" maxLength={80} />
+          <label className="audience-pick">
+            <span className="sub">Use this account for</span>
+            <select value={f.purpose} onChange={set('purpose')} aria-label="Use this account for">
+              {Object.entries(PURPOSE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </label>
           {f.provider === 'other' && (
             <span className="inline-fields">
               <input value={f.host} onChange={set('host')} placeholder="SMTP server, e.g. mail.yourcompany.com" />
@@ -2279,7 +2291,7 @@ function EmailAccounts() {
           </div>
         </div>
       )}
-      {msg && <p className={/^(Connected|Removed)/.test(msg) ? 'ok' : 'error'} role="status">{msg}</p>}
+      {msg && <p className={/^(Connected|Removed|Saved)/.test(msg) ? 'ok' : 'error'} role="status">{msg}</p>}
     </section>
   )
 }
@@ -2293,11 +2305,12 @@ function ApprovedRow({ o, lead, isAdmin }) {
   const accounts = mail?.accounts || []
   const [from, setFrom] = useState('')
   // kzstech000@gmail.com first, unless another account was picked on purpose
+  // resume emails go from the account set for resumes, company emails from the company account
   useEffect(() => {
-    const f = savedFrom()
-    const main = accounts.find((a) => a.email === SEND_FROM)
-    setFrom(accounts.some((a) => a.id === f) ? f : main?.id || accounts[0]?.id || '')
-  }, [mail])
+    const want = o.file_kind === 'resume' ? 'resume' : 'company'
+    const pick = accounts.find((a) => a.purpose === want) || accounts.find((a) => a.purpose === 'any') || accounts.find((a) => a.email === SEND_FROM) || accounts[0]
+    setFrom(pick?.id || '')
+  }, [mail, o.file_kind])
   const fromEmail = accounts.find((a) => a.id === from)?.email
   const [showMail, setShowMail] = useState(false)
 
@@ -2327,7 +2340,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
           <>
             {accounts.length > 1 && (
               <select value={from} aria-label="Send from" disabled={pending}
-                onChange={(e) => { setFrom(e.target.value); try { localStorage.setItem(SEND_FROM_KEY, e.target.value) } catch { /* ignore */ } }}>
+                onChange={(e) => setFrom(e.target.value)}>
                 {accounts.map((a) => <option key={a.id} value={a.id}>From {a.email}</option>)}
               </select>
             )}
@@ -3655,7 +3668,7 @@ function EmailScreen({ mode, lead, leadOutreach, drafts, leadById, isDemo, demoS
                   </div>
                 )}
                 <dl className="mail-fields">
-                  <dt>From</dt><dd>{isDemo ? FROM_DEMO : leadDraft.channel === 'whatsapp' ? 'Your WhatsApp' : `${leadDraft.sender_name ? leadDraft.sender_name + ' ' : ''}<${SEND_FROM}>`}</dd>
+                  <dt>From</dt><dd>{isDemo ? FROM_DEMO : leadDraft.channel === 'whatsapp' ? 'Your WhatsApp' : `${leadDraft.sender_name ? leadDraft.sender_name + ' ' : ''}(${leadDraft.file_kind === 'resume' ? 'your resume email account' : 'your company email account'})`}</dd>
                   <dt>To</dt><dd>{lead.email || lead.business_name}
                     {lead.email && emailMatch(lead.email, lead.business_name, lead.website) !== 'ok' && emailMatch(lead.email, lead.business_name, lead.website) !== 'free' && (
                       <span className="error small"> Looks like another company's or a sample email. Fix it on the lead.</span>)}</dd>

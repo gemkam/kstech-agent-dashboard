@@ -109,13 +109,13 @@ export async function mailReady() {
   if (!(await isAdminUser(supabase))) return { ready: false, accounts: [] }
   const { envAccount, canStore } = await import('@/lib/mailAccounts')
   const env = envAccount()
-  const { data } = await supabase.from('mail_accounts').select('id, email, display_name, provider').order('created_at')
-  const accounts = [...(env ? [{ id: 'env', email: env.email, display_name: null, provider: 'gmail' }] : []), ...(data || [])]
+  const { data } = await supabase.from('mail_accounts').select('id, email, display_name, provider, purpose').order('created_at')
+  const accounts = [...(env ? [{ id: 'env', email: env.email, display_name: null, provider: 'gmail', purpose: 'any' }] : []), ...(data || [])]
   return { ready: accounts.length > 0, accounts, canAdd: canStore(), tableReady: Array.isArray(data) }
 }
 
 // Admin: connect another mailbox (email + app password). The connection is tested before it is saved.
-export async function addMailAccount({ email, password, provider, displayName, host, port }) {
+export async function addMailAccount({ email, password, provider, displayName, host, port, purpose }) {
   const supabase = createClient()
   if (!(await isAdminUser(supabase))) return { error: 'Only admins can add email accounts.' }
   const { PROVIDERS, canStore, encrypt, makeTransport } = await import('@/lib/mailAccounts')
@@ -136,9 +136,20 @@ export async function addMailAccount({ email, password, provider, displayName, h
   const { error } = await supabase.from('mail_accounts').upsert({
     email: addr, display_name: clean(displayName, 80), provider: p ? provider : 'other',
     smtp_host: smtp.host, smtp_port: smtp.port, secret: encrypt(pass),
+    purpose: ['company', 'resume'].includes(purpose) ? purpose : 'any',
   }, { onConflict: 'email' })
   if (error) return { error: /relation|does not exist/i.test(error.message) ? 'Run the email accounts SQL in Supabase first.' : 'Could not save the account.' }
   revalidatePath('/dashboard')
+  return { ok: true }
+}
+
+// Admin: what an account is used for: 'company' (portfolio and company emails), 'resume' (job applications) or 'any'
+export async function setMailPurpose({ id, purpose }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can change email accounts.' }
+  const p = ['company', 'resume'].includes(purpose) ? purpose : 'any'
+  const { error } = await supabase.from('mail_accounts').update({ purpose: p }).eq('id', id)
+  if (error) return { error: 'Could not save.' }
   return { ok: true }
 }
 
@@ -155,20 +166,7 @@ export async function removeMailAccount({ id }) {
 export async function sendEmailNow({ id, accountId }) {
   const supabase = createClient()
   if (!(await isAdminUser(supabase))) return { error: 'Only admins can send emails.' }
-  const { envAccount, decrypt, makeTransport } = await import('@/lib/mailAccounts')
-  let acc = null
-  if (!accountId || accountId === 'env') acc = envAccount()
-  if (!acc && accountId !== 'env') {
-    let q = supabase.from('mail_accounts').select('id, email, display_name, smtp_host, smtp_port, secret')
-    q = accountId ? q.eq('id', accountId) : q.order('created_at').limit(1)
-    const { data } = await q
-    const r = data?.[0]
-    if (r) {
-      try { acc = { email: r.email, display_name: r.display_name, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) } }
-      catch { return { error: 'Could not unlock this account. MAIL_SECRET may have changed; add the account again.' } }
-    }
-  }
-  if (!acc) return { error: 'No sending account. Add one on Settings > Email accounts.' }
+  const { envAccount, decrypt } = await import('@/lib/mailAccounts')
 
   const { data: o, error } = await supabase.from('outreach').select('*, leads(business_name, email, website, do_not_contact)').eq('id', id).single()
   if (error || !o) return { error: 'Email not found.' }
@@ -179,9 +177,8 @@ export async function sendEmailNow({ id, accountId }) {
   if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
   const { emailMatch } = await import('@/lib/emailMatch')
   if (['mismatch', 'fake'].includes(emailMatch(to, o.leads?.business_name, o.leads?.website))) {
-    return { error: `${to} looks like another company's email, not ${o.leads?.business_name}'s. Fix the email on the lead first.` }
+    return { error: `${to} looks like another company's or a sample email, not ${o.leads?.business_name}'s. Fix the email on the lead first.` }
   }
-
   // file details: in the outreach row, or saved next to the file in storage
   if (!o.attachment_url) {
     try {
@@ -189,6 +186,22 @@ export async function sendEmailNow({ id, accountId }) {
       if (r.ok) Object.assign(o, await r.json())
     } catch { /* no file for this email */ }
   }
+
+  // Which mailbox: the one picked, else the one set for this kind of email (resume -> personal, company -> company)
+  const want = o.file_kind === 'resume' ? 'resume' : 'company'
+  const { data: list } = await supabase.from('mail_accounts').select('id, email, display_name, smtp_host, smtp_port, secret, purpose').order('created_at')
+  const rows = list || []
+  let r = accountId && accountId !== 'auto' ? rows.find((x) => x.id === accountId) : null
+  if (!r && (!accountId || accountId === 'auto')) r = rows.find((x) => x.purpose === want) || rows.find((x) => x.purpose === 'any')
+  let acc = null
+  if (r) {
+    try { acc = { email: r.email, display_name: r.display_name, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) } }
+    catch { return { error: 'Could not unlock this account. MAIL_SECRET may have changed; add the account again.' } }
+  } else if (accountId === 'env' || !rows.length || !accountId || accountId === 'auto') {
+    acc = envAccount()
+  }
+  if (!acc) return { error: `No email account set for ${want === 'resume' ? 'resume' : 'company'} emails. Add one on Settings > Email accounts.` }
+
   const attachments = []
   if (o.attachment_url) {
     const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
@@ -197,6 +210,7 @@ export async function sendEmailNow({ id, accountId }) {
     if (!res.ok) return { error: 'The attached file could not be opened. Upload it again.' }
     attachments.push({ filename: o.attachment_name || 'attachment.pdf', content: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || undefined })
   }
+  const { makeTransport } = await import('@/lib/mailAccounts')
   const name = o.sender_name || acc.display_name
   try {
     const t = await makeTransport({ host: acc.host, port: acc.port, user: acc.email, pass: acc.pass })
