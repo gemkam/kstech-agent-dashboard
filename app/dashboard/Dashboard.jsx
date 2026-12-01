@@ -19,7 +19,6 @@ import {
   mailReady,
   addMailAccount,
   removeMailAccount,
-  setMailPurpose,
   rewriteFileEmails,
   updateLeadEmail,
   startAgentRun,
@@ -2210,6 +2209,14 @@ function useMailReady(isAdmin) {
 }
 
 // Settings: connect more than one mailbox to send from (email + app password)
+// Fixed: portfolio / company emails go from the company Gmail, resume emails from the personal Gmail
+const COMPANY_FROM = 'kzstech000@gmail.com'
+const RESUME_FROM = 'gemkam@gmail.com'
+const fromFor = (kind) => (kind === 'resume' ? RESUME_FROM : COMPANY_FROM)
+function accountFor(accounts, kind) {
+  const want = kind === 'resume' ? 'resume' : 'company'
+  return accounts.find((a) => a.email === fromFor(kind)) || accounts.find((a) => a.purpose === want) || null
+}
 const PURPOSE_LABEL = { company: 'Company emails (portfolio, offers)', resume: 'Resume emails (job applications)', any: 'Any email' }
 const MAIL_PROVIDERS = [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail / Microsoft 365'], ['yahoo', 'Yahoo'], ['zoho', 'Zoho'], ['other', 'Other (company email)']]
 function EmailAccounts() {
@@ -2222,9 +2229,10 @@ function EmailAccounts() {
   function save() {
     setMsg('')
     startTransition(async () => {
-      const r = await addMailAccount(f)
+      const e = f.email.trim().toLowerCase()
+      const r = await addMailAccount({ ...f, purpose: e === COMPANY_FROM ? 'company' : e === RESUME_FROM ? 'resume' : 'any' })
       if (r?.error) { setMsg(r.error); return }
-      setMsg(`Connected ${f.email} for ${PURPOSE_LABEL[f.purpose].toLowerCase()}.`)
+      setMsg(`Connected ${f.email}.`)
       setF({ ...f, email: '', password: '', displayName: '' }); setOpen(false); reloadMail()
     })
   }
@@ -2241,19 +2249,14 @@ function EmailAccounts() {
   return (
     <section className="panel email-accounts">
       <h2>Email accounts</h2>
-      <p className="muted small">Approved emails go out from these with Send now. Add as many as you like and pick one per email.</p>
+      <p className="muted small">Portfolio and company emails go from {COMPANY_FROM}. Resume emails go from {RESUME_FROM}. Add both here with their app passwords.</p>
       {!mail && <p className="muted small">Loading...</p>}
       {mail && (
         <ul className="acct-list">
           {mail.accounts.map((a) => (
             <li key={a.id}>
               <span><strong>{a.email}</strong>{a.display_name ? ` (${a.display_name})` : ''}{a.id === 'env' ? ', set in Vercel' : ''}</span>
-              {a.id !== 'env' && (
-                <select value={a.purpose || 'any'} disabled={pending} aria-label={`Use ${a.email} for`}
-                  onChange={(e) => startTransition(async () => { const r = await setMailPurpose({ id: a.id, purpose: e.target.value }); setMsg(r?.error || `Saved: ${a.email} is for ${PURPOSE_LABEL[e.target.value].toLowerCase()}.`); reloadMail() })}>
-                  {Object.entries(PURPOSE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                </select>
-              )}
+              <span className="sub">{a.email === COMPANY_FROM ? 'Company emails (portfolio)' : a.email === RESUME_FROM ? 'Resume emails' : PURPOSE_LABEL[a.purpose || 'any']}</span>
               {a.id !== 'env' && <button type="button" className="link-btn small" disabled={pending} onClick={() => remove(a)}>Remove</button>}
             </li>
           ))}
@@ -2272,12 +2275,7 @@ function EmailAccounts() {
           <input type="email" value={f.email} onChange={set('email')} placeholder="Email address" autoComplete="off" />
           <input type="password" value={f.password} onChange={set('password')} placeholder="App password (not your normal password)" autoComplete="new-password" />
           <input value={f.displayName} onChange={set('displayName')} placeholder="Sender name (optional), e.g. KS TECH LLC" maxLength={80} />
-          <label className="audience-pick">
-            <span className="sub">Use this account for</span>
-            <select value={f.purpose} onChange={set('purpose')} aria-label="Use this account for">
-              {Object.entries(PURPOSE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-          </label>
+
           {f.provider === 'other' && (
             <span className="inline-fields">
               <input value={f.host} onChange={set('host')} placeholder="SMTP server, e.g. mail.yourcompany.com" />
@@ -2301,16 +2299,12 @@ function ApprovedRow({ o, lead, isAdmin }) {
   const [error, setError] = useState('')
   const [opened, setOpened] = useState(false)
   const mail = useMailReady(isAdmin)
-  const direct = isAdmin && mail?.ready && o.channel === 'email' && lead?.email
+  const direct = isAdmin && mail?.ready && o.channel === 'email' && lead?.email && accountFor(mail?.accounts || [], o.file_kind)
   const accounts = mail?.accounts || []
   const [from, setFrom] = useState('')
   // kzstech000@gmail.com first, unless another account was picked on purpose
   // resume emails go from the account set for resumes, company emails from the company account
-  useEffect(() => {
-    const want = o.file_kind === 'resume' ? 'resume' : 'company'
-    const pick = accounts.find((a) => a.purpose === want) || accounts.find((a) => a.purpose === 'any') || accounts.find((a) => a.email === SEND_FROM) || accounts[0]
-    setFrom(pick?.id || '')
-  }, [mail, o.file_kind])
+  useEffect(() => { setFrom(accountFor(accounts, o.file_kind)?.id || '') }, [mail, o.file_kind])
   const fromEmail = accounts.find((a) => a.id === from)?.email
   const [showMail, setShowMail] = useState(false)
 
@@ -2328,7 +2322,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
         <span className="biz">{lead?.business_name || 'Lead'}</span>
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
         {o.attachment_name && <span className="draft-attach">📎 Attached: {o.attachment_name}</span>}
-        {direct && fromEmail && accounts.length === 1 && <span className="sub">Sends from {fromEmail}</span>}
+        {o.channel === 'email' && <span className="sub">Sends from {fromFor(o.file_kind)}{isAdmin && mail && !accountFor(accounts, o.file_kind) ? ' (add it in Settings > Email accounts first)' : ''}</span>}
         {o.channel === 'email' && <button type="button" className="link-btn small" onClick={() => setShowMail(!showMail)}>{showMail ? 'Hide email' : 'View email before sending'}</button>}
       </span>
       <span className="approved-actions">
@@ -2338,12 +2332,6 @@ function ApprovedRow({ o, lead, isAdmin }) {
           </a>
         ) : direct ? (
           <>
-            {accounts.length > 1 && (
-              <select value={from} aria-label="Send from" disabled={pending}
-                onChange={(e) => setFrom(e.target.value)}>
-                {accounts.map((a) => <option key={a.id} value={a.id}>From {a.email}</option>)}
-              </select>
-            )}
             <button className="btn btn-primary" disabled={pending} onClick={() => done(({ id }) => sendEmailNow({ id, accountId: from }))}>
               {pending ? 'Sending...' : `Send now${o.attachment_name ? ' with file' : ''}`}
             </button>
@@ -2364,7 +2352,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
       </span>
       {showMail && (
         <div className="mail-preview">
-          <p className="sub"><strong>From:</strong> {o.sender_name ? `${o.sender_name} ` : ''}&lt;{fromEmail || SEND_FROM}&gt;</p>
+          <p className="sub"><strong>From:</strong> {o.sender_name ? `${o.sender_name} ` : ''}&lt;{fromFor(o.file_kind)}&gt;</p>
           <p className="sub"><strong>To:</strong> {lead?.email || 'no email'}</p>
           {lead?.email && ['mismatch', 'fake'].includes(emailMatch(lead.email, lead.business_name, lead.website)) && <p className="error">This email looks like another company's. Sending is blocked until you fix it on the lead.</p>}
           <p className="sub"><strong>Subject:</strong> {o.subject}</p>
@@ -3046,6 +3034,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
         ))}
       </div>
       <p className="sub">The agent looks for {who} at each company it finds.</p>
+      <p className="sub">Emails go from <strong>{fromFor(kind)}</strong> ({kind === 'resume' ? 'personal' : 'company'} email).</p>
       {attachment ? (
         <p className="sub">
           File: <a href={attachment.url} target="_blank" rel="noreferrer">{attachment.name}</a>{' '}
@@ -3668,7 +3657,7 @@ function EmailScreen({ mode, lead, leadOutreach, drafts, leadById, isDemo, demoS
                   </div>
                 )}
                 <dl className="mail-fields">
-                  <dt>From</dt><dd>{isDemo ? FROM_DEMO : leadDraft.channel === 'whatsapp' ? 'Your WhatsApp' : `${leadDraft.sender_name ? leadDraft.sender_name + ' ' : ''}(${leadDraft.file_kind === 'resume' ? 'your resume email account' : 'your company email account'})`}</dd>
+                  <dt>From</dt><dd>{isDemo ? FROM_DEMO : leadDraft.channel === 'whatsapp' ? 'Your WhatsApp' : `${leadDraft.sender_name ? leadDraft.sender_name + ' ' : ''}<${fromFor(leadDraft.file_kind)}>`}</dd>
                   <dt>To</dt><dd>{lead.email || lead.business_name}
                     {lead.email && emailMatch(lead.email, lead.business_name, lead.website) !== 'ok' && emailMatch(lead.email, lead.business_name, lead.website) !== 'free' && (
                       <span className="error small"> Looks like another company's or a sample email. Fix it on the lead.</span>)}</dd>

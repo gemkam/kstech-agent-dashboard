@@ -191,16 +191,17 @@ export async function sendEmailNow({ id, accountId }) {
   const want = o.file_kind === 'resume' ? 'resume' : 'company'
   const { data: list } = await supabase.from('mail_accounts').select('id, email, display_name, smtp_host, smtp_port, secret, purpose').order('created_at')
   const rows = list || []
-  let r = accountId && accountId !== 'auto' ? rows.find((x) => x.id === accountId) : null
-  if (!r && (!accountId || accountId === 'auto')) r = rows.find((x) => x.purpose === want) || rows.find((x) => x.purpose === 'any')
+  // fixed: resume emails from the personal Gmail, everything else from the company Gmail
+  const fixed = want === 'resume' ? 'gemkam@gmail.com' : 'kzstech000@gmail.com'
+  let r = rows.find((x) => x.email === fixed) || rows.find((x) => x.purpose === want)
   let acc = null
   if (r) {
     try { acc = { email: r.email, display_name: r.display_name, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) } }
     catch { return { error: 'Could not unlock this account. MAIL_SECRET may have changed; add the account again.' } }
-  } else if (accountId === 'env' || !rows.length || !accountId || accountId === 'auto') {
+  } else if (envAccount()?.email === fixed) {
     acc = envAccount()
   }
-  if (!acc) return { error: `No email account set for ${want === 'resume' ? 'resume' : 'company'} emails. Add one on Settings > Email accounts.` }
+  if (!acc) return { error: `${fixed} is not connected yet. Add it on Settings > Email accounts with its app password.` }
 
   const attachments = []
   if (o.attachment_url) {
