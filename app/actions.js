@@ -525,6 +525,7 @@ function cleanAttachment(a) {
   return {
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
+    phone: clean(an.phone, 30), location: clean(an.location, 80),
     highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean).slice(0, 4),
   }
 }
@@ -553,7 +554,7 @@ function englishName(n) {
 
 function fileMessage({ file, name: rawName, contact, type, why, attached = true }) {
   const name = englishName(rawName)
-  // no signature block: the email ends with the name from the file only
+  // portfolio emails end with the name from the file only; resume emails carry name, mobile and location
   const who = file.person || ''
   const bye = who ? `Best regards,\n${who}` : 'Best regards'
   const dear = contact === 'HR' ? 'Dear Hiring Team' : contact === 'General manager' ? 'Dear General Manager' : contact === 'Administrator' ? 'Dear Administrator' : 'Dear Sir or Madam'
@@ -563,14 +564,20 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   const head = file.headline ? lowFirst(file.headline.replace(/^an? /i, '')) : ''
   const aHead = head ? `${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''
   if (file.kind === 'resume') {
-    const intro = who ? `My name is ${who}${aHead ? `, ${aHead}` : ''}. ` : aHead ? `I am ${aHead}. ` : ''
+    // a proper cover letter, signed with full name, mobile number and location
+    const sign = ['Best regards,', who || '[Your full name]', file.phone ? `Mobile: ${file.phone}` : 'Mobile: [your mobile number]', file.location ? `Location: ${file.location}` : 'Location: [your city, country]'].join('\n')
+    const opening = `I am writing to express my interest in joining ${name} in a suitable role, now or in the future.${aHead ? ` I am ${aHead}.` : ''}`
     const fit = kindOf && reason
-      ? `As ${kindOf}, ${name} needs ${reason}, and my background matches this well.`
-      : `I believe my background can add real value to ${name}.`
+      ? `As ${kindOf}, ${name} needs ${reason}. My experience matches this need, and I am confident I can add value to your team from the first day.`
+      : `I am confident that my experience and skills can add real value to ${name} and its team.`
+    const strengths = file.highlights.length
+      ? `My key strengths include:${points}`
+      : ''
+    const close = `${attached ? 'I have attached my CV for your review.' : `My full CV is here:\n${file.url}`} I would welcome the opportunity to meet or speak with you to discuss how I can contribute to ${name}.\n\nThank you for your time and consideration.`
     return {
-      subject: `Application to ${name}${file.headline ? `: ${file.headline}` : ''}${who ? `, ${who}` : ''}`.slice(0, 190),
-      body: `${dear},\n\nGood day. ${intro}I am writing to apply for any suitable position at ${name}, now or in the future.\n\n${fit}${points ? `\n\nIn brief:${points}` : ''}\n\n${attached ? 'Please find my CV attached.' : `My full CV is here:\n${file.url}`}\n\nI would be glad to meet or speak at a time that suits you. Thank you for your time.\n\n${bye}`,
-      short: `Good day. ${intro}I would like to apply for any suitable position at ${name}. My CV:\n${file.url}${who ? `\n\n${who}` : ''}`,
+      subject: `Application for a suitable position at ${name}${who ? ` | ${who}` : ''}`.slice(0, 190),
+      body: [`${dear},`, opening, fit, strengths, close, sign].filter(Boolean).join('\n\n'),
+      short: `Good day. ${who ? `My name is ${who}${aHead ? `, ${aHead}` : ''}. ` : ''}I would like to apply for any suitable position at ${name}. My CV:\n${file.url}\n\n${sign.replace('Best regards,\n', '')}`,
     }
   }
   const fit = kindOf && reason

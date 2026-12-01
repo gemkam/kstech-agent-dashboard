@@ -3038,7 +3038,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
       else {
         onChange({ ...a, analysis: { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
-          person: r.person, headline: r.headline, highlights: r.highlights || [] } })
+          person: r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '' } })
       }
     } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
     setAnalyzing(false)
@@ -3251,6 +3251,23 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
             placeholder={attachment.kind === 'resume' ? 'Full name as on the resume' : 'Company name'}
             onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.person || '')) onChange({ ...attachment, analysis: { ...an, person: v } }) }} />
         </label>
+      )}
+      {attachment?.kind === 'resume' && an && !an.error && (
+        <>
+          <label className="audience-pick">
+            <span className="sub">Mobile number (under Best regards)</span>
+            <input defaultValue={an.phone || ''} key={`${attachment.url}-ph-${an.phone || ''}`} disabled={disabled} maxLength={30}
+              placeholder="e.g. +968 9731 2049" inputMode="tel"
+              onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.phone || '')) onChange({ ...attachment, analysis: { ...an, phone: v } }) }} />
+          </label>
+          <label className="audience-pick">
+            <span className="sub">Location (under Best regards)</span>
+            <input defaultValue={an.location || ''} key={`${attachment.url}-loc-${an.location || ''}`} disabled={disabled} maxLength={80}
+              placeholder="e.g. Al Khuwair, Muscat, Oman"
+              onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.location || '')) onChange({ ...attachment, analysis: { ...an, location: v } }) }} />
+          </label>
+          <p className="sub">Each resume email is a cover letter ending with: Best regards, your full name, mobile number and location.</p>
+        </>
       )}
       {attachment?.kind === 'portfolio' && <p className="sub">Portfolio emails go only to micro and small companies (1 to 50 staff). Medium and large ones (banks, universities, oil and gas, big chains) are left out. Resume emails go to all sizes.</p>}
       {attachment && <p className="sub">The file is attached to each email. After you approve, tap Send now and it goes from your Gmail by itself.</p>}
