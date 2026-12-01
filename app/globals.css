@@ -1027,3 +1027,8 @@ h2 { font-size: 1.15rem; }
 .acct-list li { display: flex; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
 .acct-form { display: flex; flex-direction: column; gap: 0.45rem; max-width: 28rem; }
 .acct-form input, .acct-form select { width: 100%; }
+.rewrite-box { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.4rem 0 0.6rem; }
+.mail-preview { flex-basis: 100%; border: 1px solid var(--hair-2); border-radius: 10px; padding: 0.6rem 0.8rem; margin-top: 0.4rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.mail-preview p { margin: 0; }
+.mail-preview .draft-body { white-space: pre-wrap; margin-top: 0.4rem; }
+.lead-email-edit { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; } .lead-email-edit input { min-width: 14rem; }

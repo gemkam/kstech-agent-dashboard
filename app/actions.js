@@ -20,6 +20,17 @@ export async function updateLead({ id, status, notes }) {
   return { ok: true }
 }
 
+// Admin: correct a lead's email address
+export async function updateLeadEmail({ id, email }) {
+  const e = String(email || '').trim().toLowerCase().slice(0, 120)
+  if (e && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e)) return { error: 'That email does not look right.' }
+  const supabase = createClient()
+  const { error } = await supabase.from('leads').update({ email: e || null, updated_at: new Date().toISOString() }).eq('id', id)
+  if (error) return { error: 'Only admins can edit leads.' }
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+
 export async function setFollowupDone({ id, done }) {
   const supabase = createClient()
   const { error } = await supabase.from('followups').update({ done }).eq('id', id)
@@ -159,13 +170,17 @@ export async function sendEmailNow({ id, accountId }) {
   }
   if (!acc) return { error: 'No sending account. Add one on Settings > Email accounts.' }
 
-  const { data: o, error } = await supabase.from('outreach').select('*, leads(business_name, email, do_not_contact)').eq('id', id).single()
+  const { data: o, error } = await supabase.from('outreach').select('*, leads(business_name, email, website, do_not_contact)').eq('id', id).single()
   if (error || !o) return { error: 'Email not found.' }
   if (o.status !== 'approved') return { error: o.status === 'sent' ? 'Already sent.' : 'Approve this email first.' }
   if (o.channel !== 'email') return { error: 'This one is a WhatsApp message.' }
   const to = o.leads?.email
   if (!to) return { error: 'This lead has no email address.' }
   if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
+  const { emailMatch } = await import('@/lib/emailMatch')
+  if (emailMatch(to, o.leads?.business_name, o.leads?.website) === 'mismatch') {
+    return { error: `${to} looks like another company's email, not ${o.leads?.business_name}'s. Fix the email on the lead first.` }
+  }
 
   // file details: in the outreach row, or saved next to the file in storage
   if (!o.attachment_url) {
@@ -191,6 +206,43 @@ export async function sendEmailNow({ id, accountId }) {
   }
   await supabase.from('agent_events').insert({ client_id: o.client_id, kind: 'send', message: `Sent from ${acc.email}` })
   return markSent({ id })
+}
+
+// Admin: rebuild resume / portfolio emails so each one is written for its own company
+// (name, type, reason, greeting for HR / GM / admin), with the file attached. They go back to drafts for approval.
+export async function rewriteFileEmails({ clientId, attachment }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can rewrite emails.' }
+  const file = cleanAttachment(attachment)
+  if (!file) return { error: 'Upload and analyze the resume or portfolio on Find customers first.' }
+  const { contactOf } = await import('@/lib/emailFinder')
+  const { emailMatch } = await import('@/lib/emailMatch')
+  // reasons saved by older searches, turned into "needs ..." phrases
+  const OLD_WHY = { 'Large campus IT and network teams': 'staff for campus IT and networks', 'IT infrastructure and support teams': 'IT infrastructure and support staff',
+    'IT for guest Wi-Fi, POS and systems': 'IT staff for guest Wi-Fi, POS and systems', 'Company IT support and administration': 'IT support and administration' }
+  let wrong = 0
+  const { data: rows, error } = await supabase.from('outreach')
+    .select('id, status, channel, file_kind, message_draft, leads(business_name, email, website, category, suggested_service, why_chosen)')
+    .eq('client_id', clientId).in('status', ['draft', 'approved']).eq('channel', 'email')
+  if (error) return { error: 'Could not load the emails.' }
+  const isFileEmail = (o) => o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')
+  let done = 0
+  for (const o of (rows || []).filter(isFileEmail)) {
+    const l = o.leads || {}
+    if (!l.business_name) continue
+    const type = String(l.category || '').replace(/_/g, ' ')
+    if (emailMatch(l.email, l.business_name, l.website) === 'mismatch') wrong++
+    const why = OLD_WHY[l.suggested_service] || l.suggested_service
+    const msg = fileMessage({ file, name: l.business_name, contact: contactOf(l.email), type, why })
+    const { error: uErr } = await supabase.from('outreach').update({
+      subject: msg.subject, message_draft: msg.body, status: 'draft', reviewed_at: null,
+      attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: file.kind,
+    }).eq('id', o.id)
+    if (!uErr) done++
+  }
+  if (done) await supabase.from('agent_events').insert({ client_id: clientId, kind: 'draft', message: `${done} emails rewritten for each company, waiting for approval` })
+  revalidatePath('/dashboard')
+  return { ok: true, done, wrong }
 }
 
 // Client (or admin): after sending an approved email from their own mailbox, record it

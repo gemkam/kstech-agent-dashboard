@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS } from '@/lib/liveSearch'
 import {
   getSeen,
@@ -18,6 +19,8 @@ import {
   mailReady,
   addMailAccount,
   removeMailAccount,
+  rewriteFileEmails,
+  updateLeadEmail,
   startAgentRun,
   finishAgentRun,
   demoAction,
@@ -856,6 +859,9 @@ export default function Dashboard({
       onRejectAll={() => setEmailFor('rejectAll')}
       isDemo={isDemo}
       focus={focusOn('sec-approvals')}
+      clientId={client.id}
+      attachment={isDemo ? null : attachment}
+      onRewritten={() => router.refresh()}
     />
   )
 
@@ -1948,7 +1954,18 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
   )
 }
 
-function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus }) {
+function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, attachment, onRewritten }) {
+  const [rwMsg, setRwMsg] = useState('')
+  const [rwPending, startRw] = useTransition()
+  const fileEmails = [...drafts, ...approved].filter((o) => o.channel === 'email' && (o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')))
+  function rewrite() {
+    setRwMsg('')
+    startRw(async () => {
+      const r = await rewriteFileEmails({ clientId, attachment })
+      setRwMsg(r?.error || `${r.done} emails rewritten, each for its own company. Check and approve them below.${r.wrong ? ` ${r.wrong} have an email that looks like another company's (marked in red): fix or reject those.` : ''}`)
+      if (!r?.error) onRewritten?.()
+    })
+  }
 
   return (
     <section id="sec-approvals" className={focus ? 'panel approvals focus' : 'panel approvals'} aria-label="Emails waiting for approval">
@@ -1965,6 +1982,18 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
           </span>
         )}
       </div>
+      {isAdmin && !isDemo && fileEmails.length > 0 && (
+        <div className="rewrite-box">
+          {attachment?.analysis && !attachment.analysis.error ? (
+            <button className="btn btn-quiet" disabled={rwPending} onClick={rewrite}>
+              {rwPending ? 'Rewriting...' : `Rewrite ${fileEmails.length} ${attachment.kind === 'resume' ? 'resume' : 'portfolio'} emails for each company`}
+            </button>
+          ) : (
+            <p className="sub">To rewrite the {fileEmails.length} resume or portfolio emails for each company, first upload and analyze the file on Find customers.</p>
+          )}
+          {rwMsg && <p className={/rewritten/.test(rwMsg) ? 'ok' : 'error'} role="status">{rwMsg}</p>}
+        </div>
+      )}
       <p className="muted small">Nothing is sent until you approve it.{drafts.some((o) => o.language && o.language !== 'en') ? ' Where a message has two languages, approve the one you want; the other is cancelled.' : ''}</p>
       {drafts.length === 0 && approved.length === 0 ? (
         <p className="empty">No emails to review. When the agent writes new emails, they appear here before anything is sent.</p>
@@ -2091,6 +2120,9 @@ function DraftCard({ o, lead, onOpen }) {
         <span className="sub">
           {o.language && o.language !== 'en' && <span className="tag tag-lang">{LANG_LABEL[o.language] || o.language}</span>}{' '}
           {CHANNEL[o.channel] || o.channel}{lead?.email && o.channel === 'email' ? ` to ${lead.email}` : ''}
+          {o.channel === 'email' && lead?.email && emailMatch(lead.email, lead.business_name, lead.website) === 'mismatch' && (
+            <span className="error"> This email looks like another company's, not {lead.business_name}'s. Fix it on the lead or reject.</span>
+          )}
         </span>
       </div>
 
@@ -2134,7 +2166,15 @@ function DraftCard({ o, lead, onOpen }) {
 
 // The company's own sending mailbox: emails always open in this Gmail account, never a personal one
 const SEND_FROM = process.env.NEXT_PUBLIC_SEND_FROM || 'kzstech000@gmail.com'
+const onPhone = () => typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 function mailtoLink(lead, o) {
+  // phones: open a new message in the mail app (choose kzstech000 in From); computers: Gmail compose in that account
+  if (onPhone()) {
+    const p = []
+    if (o.subject) p.push(`subject=${encodeURIComponent(o.subject)}`)
+    if (o.message_draft) p.push(`body=${encodeURIComponent(o.message_draft)}`)
+    return `mailto:${lead?.email || ''}${p.length ? '?' + p.join('&') : ''}`
+  }
   const q = new URLSearchParams({ authuser: SEND_FROM, view: 'cm', fs: '1', to: lead?.email || '' })
   if (o.subject) q.set('su', o.subject)
   if (o.message_draft) q.set('body', o.message_draft)
@@ -2257,6 +2297,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
     setFrom(accounts.some((a) => a.id === f) ? f : main?.id || accounts[0]?.id || '')
   }, [mail])
   const fromEmail = accounts.find((a) => a.id === from)?.email
+  const [showMail, setShowMail] = useState(false)
 
   function done(fn) {
     setError('')
@@ -2273,6 +2314,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
         {o.attachment_name && <span className="sub">Attached: {o.attachment_name}</span>}
         {direct && fromEmail && accounts.length === 1 && <span className="sub">Sends from {fromEmail}</span>}
+        {o.channel === 'email' && <button type="button" className="link-btn small" onClick={() => setShowMail(!showMail)}>{showMail ? 'Hide email' : 'View email before sending'}</button>}
       </span>
       <span className="approved-actions">
         {o.channel === 'whatsapp' && (lead?.whatsapp || lead?.phone) ? (
@@ -2293,7 +2335,7 @@ function ApprovedRow({ o, lead, isAdmin }) {
           </>
         ) : lead?.email ? (
           <a className="btn btn-quiet" href={mailtoLink(lead, o)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
-            Open in Gmail ({SEND_FROM})
+            Open in mail app
           </a>
         ) : (
           <span className="sub">No {o.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'} for this lead</span>
@@ -2305,8 +2347,40 @@ function ApprovedRow({ o, lead, isAdmin }) {
           </button>
         )}
       </span>
+      {showMail && (
+        <div className="mail-preview">
+          <p className="sub"><strong>From:</strong> {o.sender_name ? `${o.sender_name} ` : ''}&lt;{fromEmail || SEND_FROM}&gt;</p>
+          <p className="sub"><strong>To:</strong> {lead?.email || 'no email'}</p>
+          {lead?.email && emailMatch(lead.email, lead.business_name, lead.website) === 'mismatch' && <p className="error">This email looks like another company's. Sending is blocked until you fix it on the lead.</p>}
+          <p className="sub"><strong>Subject:</strong> {o.subject}</p>
+          {o.attachment_name && <p className="sub"><strong>Attachment:</strong> {o.attachment_name}</p>}
+          <p className="draft-body">{o.message_draft}</p>
+          {!o.attachment_name && /\/portfolios\//.test(o.message_draft || '') && <p className="error">Old email with a link instead of the file. Use "Rewrite" above.</p>}
+        </div>
+      )}
       {error && <span className="error">{error}</span>}
     </li>
+  )
+}
+
+// Admin: fix a lead's email (e.g. when it belongs to another company)
+function LeadEmailEdit({ lead }) {
+  const [v, setV] = useState(lead.email || '')
+  const [msg, setMsg] = useState('')
+  const [pending, startTransition] = useTransition()
+  const bad = v && emailMatch(v, lead.business_name, lead.website) === 'mismatch'
+  return (
+    <span className="lead-email-edit">
+      <input type="email" value={v} onChange={(e) => { setV(e.target.value); setMsg('') }} aria-label="Lead email" placeholder="email@company.com" />
+      {v.trim().toLowerCase() !== (lead.email || '') && (
+        <button type="button" className="btn btn-quiet" disabled={pending}
+          onClick={() => startTransition(async () => { const r = await updateLeadEmail({ id: lead.id, email: v }); setMsg(r?.error || 'Saved.') })}>
+          {pending ? 'Saving...' : 'Save email'}
+        </button>
+      )}
+      {bad && <span className="error small">Looks like another company's email.</span>}
+      {msg && <span className={msg === 'Saved.' ? 'ok small' : 'error small'}>{msg}</span>}
+    </span>
   )
 }
 
@@ -2372,7 +2446,7 @@ function LeadPanel({ lead, isAdmin, outreach, followups, dupOf, onOpenLead, visi
           <dl className="facts">
             {lead.category && (<><dt>Type</dt><dd>{lead.category.replace(/_/g, ' ')}</dd></>)}
             {lead.phone && (<><dt>Phone</dt><dd>{lead.phone}</dd></>)}
-            {lead.email && (<><dt>Email</dt><dd>{lead.email}</dd></>)}
+            {(lead.email || isAdmin) && (<><dt>Email</dt><dd>{isAdmin ? <LeadEmailEdit lead={lead} /> : lead.email}</dd></>)}
             {lead.problem_found && (<><dt>Opportunity</dt><dd>{lead.problem_found}</dd></>)}
             {lead.problem_evidence && (<><dt>Evidence</dt><dd>{lead.problem_evidence}</dd></>)}
             {lead.suggested_service && (<><dt>Offer</dt><dd>{lead.suggested_service}</dd></>)}
