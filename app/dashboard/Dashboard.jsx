@@ -2407,9 +2407,16 @@ function ApprovedRow({ o, lead, isAdmin }) {
             </button>
           </>
         ) : lead?.email ? (
-          <a className="btn btn-quiet" href={mailtoLink(lead, o)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
-            Open in mail app
-          </a>
+          <>
+            {o.attachment_url && (
+              <a className="btn btn-quiet" href={o.attachment_url} target="_blank" rel="noreferrer" download={o.attachment_name || true}>
+                Download file
+              </a>
+            )}
+            <a className="btn btn-quiet" href={mailtoLink(lead, o)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
+              Open in mail app
+            </a>
+          </>
         ) : (
           <span className="sub">No {o.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'} for this lead</span>
         )}
@@ -2420,6 +2427,9 @@ function ApprovedRow({ o, lead, isAdmin }) {
           </button>
         )}
       </span>
+      {!direct && o.channel === 'email' && lead?.email && o.attachment_name && (
+        <p className="error">The mail app cannot attach the {o.file_kind === 'resume' ? 'resume' : 'file'} by itself, so it opens without it. To send with the file attached in one tap, connect {fromFor(o.file_kind)} in Settings &gt; Email accounts (Gmail app password). For now: tap Download file, then attach it in Gmail before sending.</p>
+      )}
       {showMail && (
         <div className="mail-preview">
           <p className="sub"><strong>From:</strong> {o.sender_name ? `${o.sender_name} ` : ''}&lt;{fromFor(o.file_kind)}&gt;</p>

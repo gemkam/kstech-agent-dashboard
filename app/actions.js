@@ -526,7 +526,9 @@ function cleanAttachment(a) {
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
     phone: clean(an.phone, 30), location: clean(an.location, 80),
-    highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean).slice(0, 4),
+    // keep only clean points: no title lines with "|", no broken half sentences
+    highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean)
+      .filter((h) => !h.includes('|') && /^[A-Z0-9]/.test(h) && !/^[\w-]{1,12}\.\s/.test(h)).slice(0, 4),
   }
 }
 
@@ -567,7 +569,8 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     // a proper cover letter, signed with full name, mobile number and location
     const sign = ['Best regards,', who || '[Your full name]', file.phone ? `Mobile: ${file.phone}` : 'Mobile: [your mobile number]', file.location ? `Location: ${file.location}` : 'Location: [your city, country]'].join('\n')
     const opening = `I am writing to express my interest in joining ${name} in a suitable role, now or in the future.${aHead ? ` I am ${aHead}.` : ''}`
-    const fit = kindOf && reason
+    const generic = /^(people with this experience|these services)$/i.test(reason)
+    const fit = kindOf && reason && !generic
       ? `As ${kindOf}, ${name} needs ${reason}. My experience matches this need, and I am confident I can add value to your team from the first day.`
       : `I am confident that my experience and skills can add real value to ${name} and its team.`
     const strengths = file.highlights.length
