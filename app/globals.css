@@ -1095,3 +1095,8 @@ h2 { font-size: 1.15rem; }
 .file-status-done { color: #3fae6a; font-weight: 600; }
 @keyframes file-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .55 } }
 @media (prefers-reduced-motion: reduce) { .file-status-busy { animation: none; } }
+.send-all { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.4rem 0 0.8rem; }
+.bulk-pill { display: inline-block; margin-left: 0.4rem; padding: 0.1em 0.55em; border-radius: 999px; font-size: 0.78em; font-weight: 700; }
+.bulk-sending { background: var(--gold-soft); color: var(--gold-bright); }
+.bulk-sent { background: rgba(47, 122, 85, 0.15); color: #2f7a55; }
+.bulk-error { background: rgba(220, 38, 38, 0.12); color: var(--lost); }

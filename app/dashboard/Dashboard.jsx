@@ -2023,6 +2023,37 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
   useEffect(() => { if (isAdmin && !isDemo) reloadMail() }, [isAdmin, isDemo])
   const [rwMsg, setRwMsg] = useState('')
   const [rwPending, startRw] = useTransition()
+  // Send all: one email at a time, each shows Sending... then Sent (or the reason it failed)
+  const router = useRouter()
+  const [bulk, setBulk] = useState({})
+  const [sendingAll, setSendingAll] = useState(false)
+  const [bulkDone, setBulkDone] = useState(0)
+  const [bulkTotal, setBulkTotal] = useState(0)
+  const [bulkMsg, setBulkMsg] = useState('')
+  const stopRef = useRef(false)
+  const sendable = approved.filter((o) => o.channel === 'email' && leadById[o.lead_id]?.email && !leadById[o.lead_id]?.do_not_contact)
+  async function sendAll() {
+    const list = [...sendable]
+    if (!list.length || !window.confirm(`Send ${list.length} approved emails now, one by one?`)) return
+    stopRef.current = false
+    setSendingAll(true); setBulkMsg(''); setBulkTotal(list.length); setBulkDone(0)
+    let ok = 0, failed = 0
+    for (let i = 0; i < list.length; i++) {
+      if (stopRef.current) break
+      const o = list[i]
+      setBulkDone(i)
+      setBulk((b) => ({ ...b, [o.id]: { state: 'sending' } }))
+      let r
+      try { r = await sendEmailNow({ id: o.id }) } catch (e) { r = { error: 'Network problem, try again.' } }
+      if (r?.error) { failed++; setBulk((b) => ({ ...b, [o.id]: { state: 'error', msg: r.error } })) }
+      else { ok++; setBulk((b) => ({ ...b, [o.id]: { state: 'sent' } })) }
+      // a short pause between emails, so Gmail does not treat it as a blast
+      if (i < list.length - 1 && !stopRef.current) await new Promise((res) => setTimeout(res, 4000))
+    }
+    setSendingAll(false)
+    setBulkMsg(`${ok} sent${failed ? `, ${failed} not sent (reason shown on each)` : ''}${stopRef.current ? '. Stopped.' : '.'}`)
+    router.refresh()
+  }
   const fileEmails = [...drafts, ...approved].filter((o) => o.channel === 'email' && (o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')))
   function rewrite() {
     setRwMsg('')
@@ -2084,9 +2115,18 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
             {isDemo || isAdmin ? 'Approved, ready to send' : 'Approved, waiting for you to send'}
             <span className="count-badge">{approved.length}</span>
           </h3>
+          {isAdmin && !isDemo && sendable.length > 0 && (
+            <div className="send-all">
+              <button type="button" className="btn btn-primary" disabled={sendingAll} onClick={sendAll}>
+                {sendingAll ? `Sending ${bulkDone + 1} of ${bulkTotal}...` : `Send all (${sendable.length})`}
+              </button>
+              {sendingAll && <button type="button" className="btn btn-plain" onClick={() => { stopRef.current = true }}>Stop</button>}
+              {bulkMsg && <p className="sub" role="status">{bulkMsg}</p>}
+            </div>
+          )}
           <ul className="approved-list">
             {approved.map((o) => (
-              <ApprovedRow key={o.id} o={o} lead={leadById[o.lead_id]} isAdmin={isAdmin} />
+              <ApprovedRow key={o.id} o={o} lead={leadById[o.lead_id]} isAdmin={isAdmin} bulk={bulk[o.id]} />
             ))}
           </ul>
         </div>
@@ -2378,7 +2418,7 @@ function EmailAccounts() {
   )
 }
 
-function ApprovedRow({ o, lead, isAdmin }) {
+function ApprovedRow({ o, lead, isAdmin, bulk }) {
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState('')
   const [opened, setOpened] = useState(false)
@@ -2403,7 +2443,12 @@ function ApprovedRow({ o, lead, isAdmin }) {
   return (
     <li className="approved-row">
       <span className="approved-info">
-        <span className="biz">{lead?.business_name || 'Lead'}</span>
+        <span className="biz">{lead?.business_name || 'Lead'}
+          {bulk?.state === 'sending' && <span className="bulk-pill bulk-sending"> Sending...</span>}
+          {bulk?.state === 'sent' && <span className="bulk-pill bulk-sent"> ✓ Sent</span>}
+          {bulk?.state === 'error' && <span className="bulk-pill bulk-error"> Not sent</span>}
+        </span>
+        {bulk?.state === 'error' && <span className="error">{bulk.msg}</span>}
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
         {o.attachment_name && <span className="draft-attach">📎 Attached: {o.attachment_name}</span>}
         {o.channel === 'email' && <span className="sub">Sends from {fromFor(o.file_kind)}{isAdmin && mail && !accountFor(accounts, o.file_kind) ? ' (add it in Settings > Email accounts first)' : ''}</span>}
