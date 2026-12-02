@@ -837,16 +837,8 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   return {
     // short, local subject that makes them want to open it; Arabic-named businesses get an Arabic-only subject
     subject: (arabic
-      ? pickFor(name + 'subj', [
-        'فريق تقني محلي في مسقط لخدمة مؤسستكم',
-        'دعم تقني سريع لمؤسستكم من الخوير، مسقط',
-        'حلول تقنية بأسعار تنافسية لمؤسستكم في مسقط',
-      ])
-      : pickFor(name + 'subj', [
-        `A local IT team for ${shortCo}, right here in Muscat`,
-        `${shortCo}: IT support that actually answers the phone`,
-        `Quick question about IT at ${shortCo}`,
-      ])).slice(0, 90),
+      ? 'فريق KS TECH LLC في خدمة مؤسستكم، هنا في مسقط'
+      : `KS TECH LLC team for ${shortCo}, right here in Muscat`).slice(0, 90),
     body: arabic ? `${arBody}\n\n* * *\n\n${enBody}` : enBody,
     short: `Good day! ${us ? us + ' ' : ''}Whatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${coName ? `\n\n${coName}` : ''}`,
   }
