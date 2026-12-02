@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { emailMatch } from '@/lib/emailMatch'
-import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS } from '@/lib/liveSearch'
+import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
 import {
   getSeen,
@@ -3205,7 +3205,29 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           {an.error
             ? <p className="error">{an.error}</p>
             : <>
-                <p><strong>Niche: {an.niche}</strong></p>
+                {attachment.kind === 'portfolio' ? (() => {
+                  const table = an.niche === 'IT and CCTV' ? IT_SERVICES : Object.fromEntries(Object.entries(AUDIENCES).map(([k, v]) => [k, v.map(([t, w]) => [t, w])]))
+                  const options = Object.keys(table)
+                  const picked = an.services?.length ? an.services : (an.niche === 'IT and CCTV' ? ['IT support and AMC', 'Networking and Wi-Fi', 'CCTV and security'] : [an.niche].filter((x) => options.includes(x)))
+                  const toggle = (sv) => {
+                    const next = picked.includes(sv) ? picked.filter((x) => x !== sv) : [...picked, sv]
+                    if (!next.length) return
+                    onChange({ ...attachment, analysis: { ...an, services: next, targets: mergeTargets(next, table) } })
+                  }
+                  return (
+                    <div className="buyer-types">
+                      <p><strong>What you offer</strong> <span className="sub">(tick all that apply)</span></p>
+                      <div className="chips">
+                        {options.map((sv) => (
+                          <button key={sv} type="button" disabled={disabled} aria-pressed={picked.includes(sv)}
+                            className={picked.includes(sv) ? 'chip chip-on' : 'chip'} onClick={() => toggle(sv)}>
+                            {picked.includes(sv) ? '✓ ' : '+ '}{cap(sv)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })() : <p><strong>Niche: {an.niche}</strong></p>}
                 {an.summary && <p className="sub">{an.summary}</p>}
                 {(an.person || an.headline) && <p className="sub">{attachment.kind === 'resume' ? 'Candidate' : 'Company'}: <strong>{an.person || 'name not found, type it below'}</strong>{an.headline ? `, ${an.headline}` : ''}</p>}
                 {an.highlights?.length > 0 && (
@@ -3324,27 +3346,39 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
 const AUDIENCE_NAMES = Object.keys(AUDIENCES)
 
 function SearchHelp({ area, km, disabled, onPick, audiences, niche, searching, onStop, clientId }) {
-  const [pick, setPick] = useState(audiences.includes(niche) ? niche : '')
-  const presetFor = (n) => (AUDIENCES[n] || []).map(([c]) => c)
-  const [types, setTypes] = useState(presetFor(audiences.includes(niche) ? niche : ''))
+  // several niches can be ticked; their buyer types are merged (up to MAX_TYPES)
+  const first = audiences.includes(niche) ? [niche] : []
+  const [picks, setPicks] = useState(first)
+  const pick = picks[0] || ''
+  const presetFor = (list) => mergeTargets(list, AUDIENCES).map((t) => t.type)
+  const [types, setTypes] = useState(presetFor(first))
   const [adding, setAdding] = useState('')
   const [per, setPer] = useState(PER_TYPE)
   const [forgetMsg, setForgetMsg] = useState('')
   const [forgetAsk, setForgetAsk] = useState(false)
-  useEffect(() => { const n = audiences.includes(niche) ? niche : ''; setPick(n); setTypes(presetFor(n)) }, [niche, audiences])
-  const changed = pick && types.join('|') !== presetFor(pick).join('|')
-  const q = (what) => `find customers for ${what} near ${area} +${km} km per: ${per}${changed ? ` types: ${types.join('; ')}` : ''}`
+  useEffect(() => { const n = audiences.includes(niche) ? [niche] : []; setPicks(n); setTypes(presetFor(n)) }, [niche, audiences])
+  const changed = picks.length > 1 || (pick && types.join('|') !== presetFor(picks).join('|'))
+  // each type carries its reason from the niche it came from
+  const whyFor = (t) => { const m = mergeTargets(picks, AUDIENCES).find((x) => x.type === t); return m ? `${t}=${String(m.why).replace(/[;=]/g, ',')}` : t }
+  const q = (what) => `find customers for ${what} near ${area} +${km} km per: ${per}${changed ? ` types: ${types.map(whyFor).join('; ')}` : ''}`
   const cap = (t) => t[0].toUpperCase() + t.slice(1)
+  const togglePick = (a) => {
+    const next = picks.includes(a) ? picks.filter((x) => x !== a) : [...picks, a]
+    setPicks(next); setTypes(presetFor(next))
+  }
   return (
     <div className="search-help">
-      <label className="audience-pick">
-        <span className="sub">Find customers for</span>
-        <select value={pick} disabled={disabled} aria-label="Find customers for"
-          onChange={(e) => { setPick(e.target.value); setTypes(presetFor(e.target.value)) }}>
-          <option value="">Choose a niche...</option>
-          {audiences.map((a) => <option key={a} value={a}>{cap(a)}</option>)}
-        </select>
-      </label>
+      <div className="audience-pick">
+        <span className="sub">Find customers for (tick one or more)</span>
+        <div className="chips">
+          {audiences.map((a) => (
+            <button key={a} type="button" disabled={disabled} aria-pressed={picks.includes(a)}
+              className={picks.includes(a) ? 'chip chip-on' : 'chip'} onClick={() => togglePick(a)}>
+              {picks.includes(a) ? '✓ ' : '+ '}{cap(a)}
+            </button>
+          ))}
+        </div>
+      </div>
       {pick && (
         <div className="buyer-types" aria-label="Target audience">
           <span className="sub">Target audience ({types.length} of {MAX_TYPES})</span>
@@ -3361,12 +3395,12 @@ function SearchHelp({ area, km, disabled, onPick, audiences, niche, searching, o
             <select value={adding} disabled={disabled} aria-label="Add a target audience"
               onChange={(e) => { const v = e.target.value; if (v) setTypes([...types, v]); setAdding('') }}>
               <option value="">+ Add a target audience...</option>
-              {[...BUYER_TYPES].sort((a, b) => a.localeCompare(b)).filter((b) => !types.includes(b) && b !== pick).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
+              {[...BUYER_TYPES].sort((a, b) => a.localeCompare(b)).filter((b) => !types.includes(b) && !picks.includes(b)).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
             </select>
           ) : (
             <span className="sub">Maximum is {MAX_TYPES}. Remove one (×) to add another.</span>
           )}
-          {changed && <button type="button" className="link-btn small" disabled={disabled} onClick={() => setTypes(presetFor(pick))}>Back to the default 4</button>}
+          {changed && <button type="button" className="link-btn small" disabled={disabled} onClick={() => setTypes(presetFor(picks))}>Back to the default list</button>}
         </div>
       )}
       {pick && (

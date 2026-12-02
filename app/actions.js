@@ -724,6 +724,7 @@ function cleanAttachment(a) {
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
     phone: clean(an.phone, 30), location: clean(an.location, 80),
+    services: (Array.isArray(an.services) ? an.services : []).map((x) => clean(x, 40)).filter(Boolean).slice(0, 8),
     // keep only clean points: no title lines with "|", no broken half sentences
     highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean)
       .filter((h) => !h.includes('|') && /^[A-Z0-9]/.test(h) && !/^[\w-]{1,12}\.\s/.test(h)).slice(0, 4),
@@ -816,7 +817,10 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     `Whatever ${name} needs, we tailor it to your business and budget, at competitive prices with a clear quotation upfront. Our local team replies fast on call and WhatsApp and visits your site when needed.`,
     `We shape everything around ${name} and your budget, with competitive prices and a clear quotation before any work starts. You get a local team that answers quickly on call and WhatsApp and comes to your site when needed.`,
   ])
-  const p1 = `Good day! ${us ? us + ' ' : ''}${main}`
+  // the services ticked on Find, e.g. "IT support and AMC, networking and Wi-Fi, CCTV and security"
+  const svcList = (file.services || []).map((x, i) => (i === 0 ? x : lowFirst(x)))
+  const svc = svcList.join(', ')
+  const p1 = `Good day! ${us ? us + ' ' : ''}${svc ? `We offer ${lowFirst(svc)}. ` : ''}${main}`
   const p2 = attached
     ? 'Kindly find our company profile attached. We would be happy to visit you for a short meeting at a time that suits you.'
     : `Kindly find our company profile here:\n${file.url}\nWe would be happy to visit you for a short meeting at a time that suits you.`
@@ -830,7 +834,7 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     'مع خالص التحية والتقدير،\nKS TECH LLC\nالخوير، مسقط، سلطنة عُمان'].join('\n\n')
   const enBody = [`${dear},`, p1, p2, bye].join('\n\n')
   return {
-    subject: (arabic ? `${coName || 'KS TECH LLC'}: خدمات تقنية المعلومات | IT services for ${name}` : `${coName ? `${coName} for ` : 'Company profile for '}${name}${file.niche ? `: ${noDash(file.niche)}` : ''}`).slice(0, 190),
+    subject: (arabic ? `${coName || 'KS TECH LLC'}: خدمات تقنية المعلومات | IT services for ${name}` : `${coName ? `${coName} for ` : 'Company profile for '}${name}${svc ? `: ${noDash(svc)}` : file.niche ? `: ${noDash(file.niche)}` : ''}`).slice(0, 190),
     body: arabic ? `${arBody}\n\n* * *\n\n${enBody}` : enBody,
     short: `Good day! ${us ? us + ' ' : ''}Whatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${coName ? `\n\n${coName}` : ''}`,
   }
