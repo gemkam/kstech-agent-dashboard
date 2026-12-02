@@ -3213,11 +3213,11 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 <option value="">+ Add a type of company...</option>
                 {savedTypes.length > 0 && (
                   <optgroup label="Your own types">
-                    {savedTypes.map((b) => { const on = targets.some((t) => t.type === b); return <option key={`own-${b}`} value={b} disabled={on}>{cap(b)}{on ? ' (added)' : ''}</option> })}
+                    {[...savedTypes].sort((a, b) => a.localeCompare(b)).map((b) => { const on = targets.some((t) => t.type === b); return <option key={`own-${b}`} value={b} disabled={on}>{cap(b)}{on ? ' (added)' : ''}</option> })}
                   </optgroup>
                 )}
                 <optgroup label="All types">
-                  {BUYER_TYPES.map((b) => { const on = targets.some((t) => t.type === b); return <option key={b} value={b} disabled={on}>{cap(b)}{on ? ' (added)' : ''}</option> })}
+                  {[...BUYER_TYPES].sort((a, b) => a.localeCompare(b)).map((b) => { const on = targets.some((t) => t.type === b); return <option key={b} value={b} disabled={on}>{cap(b)}{on ? ' (added)' : ''}</option> })}
                 </optgroup>
               </select>
               <div className="inline-fields own-type">
@@ -3332,7 +3332,7 @@ function SearchHelp({ area, km, disabled, onPick, audiences, niche, searching, o
             <select value={adding} disabled={disabled} aria-label="Add a target audience"
               onChange={(e) => { const v = e.target.value; if (v) setTypes([...types, v]); setAdding('') }}>
               <option value="">+ Add a target audience...</option>
-              {BUYER_TYPES.filter((b) => !types.includes(b) && b !== pick).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
+              {[...BUYER_TYPES].sort((a, b) => a.localeCompare(b)).filter((b) => !types.includes(b) && b !== pick).map((b) => <option key={b} value={b}>{cap(b)}</option>)}
             </select>
           ) : (
             <span className="sub">Maximum is {MAX_TYPES}. Remove one (×) to add another.</span>
