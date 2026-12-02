@@ -380,6 +380,15 @@ export async function sendEmailNow({ id, accountId }) {
   if (['mismatch', 'fake'].includes(emailMatch(to, o.leads?.business_name, o.leads?.website))) {
     return { error: `${to} looks like another company's or a sample email, not ${o.leads?.business_name}'s. Fix the email on the lead first.` }
   }
+  // the email's domain must exist and accept mail (catches guessed addresses like name@wrongdomain.com)
+  try {
+    const dns = await import('dns')
+    const mx = await dns.promises.resolveMx(to.split('@')[1]).catch((e) => (['ENOTFOUND', 'ENODATA', 'ESERVFAIL'].includes(e?.code) ? [] : null))
+    if (Array.isArray(mx) && mx.length === 0) return { error: `${to} cannot receive email (the domain ${to.split('@')[1]} has no mailbox). Fix the email on the lead or reject this one.` }
+  } catch { /* DNS check not possible, send anyway */ }
+  // an address that bounced before is not used again
+  const { data: bounced } = await supabase.from('leads').select('id').eq('email', to).ilike('notes', '%Email bounced%').limit(1)
+  if (bounced?.length) return { error: `${to} bounced before. Find another email for this company or reject it.` }
   // file details: in the outreach row, or saved next to the file in storage
   if (!o.attachment_url) {
     try {
