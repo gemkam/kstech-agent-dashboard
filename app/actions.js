@@ -812,6 +812,7 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   const coName = (who && looksCo(who) && !/\.$/.test(who)) ? who : (fromFile && looksCo(fromFile) ? fromFile : who.replace(/\.$/, ''))
   const bye = coName ? `Best regards,\n${coName}\n${place}` : `Best regards\n${place}`
   const us = coName ? `We are ${coName}, based in ${place}.` : `We are based in ${place}.`
+  const shortCo = name.replace(/\b(L\.?L\.?C|S\.?A\.?O\.?C|S\.?A\.?O\.?G|SPC|W\.?L\.?L|Co\.?|Company)\b\.?/gi, '').replace(/[\s,]+$/, '').replace(/\s+/g, ' ').trim().slice(0, 45) || name
   // short on purpose: two paragraphs that read in a few seconds on a phone
   const main = pickFor(name + 'main', [
     `Whatever ${name} needs, we tailor it to your business and budget, at competitive prices with a clear quotation upfront. Our local team replies fast on call and WhatsApp and visits your site when needed.`,
@@ -834,8 +835,18 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     'مع خالص التحية والتقدير،\nKS TECH LLC\nالخوير، مسقط، سلطنة عُمان'].join('\n\n')
   const enBody = [`${dear},`, p1, p2, bye].join('\n\n')
   return {
-    // short subject on purpose: long subjects look like spam
-    subject: (arabic ? `خدمات تقنية المعلومات | IT services for ${name}` : `IT services for ${name} | ${coName || 'KS TECH LLC'}`).slice(0, 90),
+    // short, local subject that makes them want to open it; Arabic-named businesses get an Arabic-only subject
+    subject: (arabic
+      ? pickFor(name + 'subj', [
+        'فريق تقني محلي في مسقط لخدمة مؤسستكم',
+        'دعم تقني سريع لمؤسستكم من الخوير، مسقط',
+        'حلول تقنية بأسعار تنافسية لمؤسستكم في مسقط',
+      ])
+      : pickFor(name + 'subj', [
+        `A local IT team for ${shortCo}, right here in Muscat`,
+        `${shortCo}: IT support that actually answers the phone`,
+        `Quick question about IT at ${shortCo}`,
+      ])).slice(0, 90),
     body: arabic ? `${arBody}\n\n* * *\n\n${enBody}` : enBody,
     short: `Good day! ${us ? us + ' ' : ''}Whatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${coName ? `\n\n${coName}` : ''}`,
   }
