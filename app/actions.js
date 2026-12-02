@@ -132,15 +132,20 @@ async function accountForKind(supabase, fileKind) {
 
 // Short, warm follow-up. Round 1 eight days after the first email, round 2 two weeks after that.
 function followupText({ kind, name, round = 1 }) {
-  const co = String(name || '').trim() || 'your team'
+  const co = englishName(name) || 'your team'
   if (kind === 'resume') {
     return round === 1
       ? `Good day! I hope you are doing well. I am following up on my application to ${co} last week, with my CV attached. I would be truly grateful for a few minutes of your time, even a short call, whenever it suits you.\n\nThank you for your kind consideration.`
       : `Good day! Just a gentle reminder about my application to ${co}. I am still very keen to be part of your team, and I would be happy to meet at any time that suits you.\n\nThank you once again.`
   }
-  return round === 1
+  const en = round === 1
     ? `Good day! I hope all is well at ${co}. I am just following up on our company profile I sent last week. Whatever ${co} needs in IT, we tailor it to your business and budget, at competitive prices with a clear quotation upfront.\n\nWould a short visit or a quick call this week suit you?`
     : `Good day! A quick last note from our side. If ${co} ever needs reliable IT support, networking, CCTV or business software, we are right here in Al Khuwair, Muscat, and happy to visit at a time that suits you.\n\nThank you for your time.`
+  if (kind === 'resume' || !/[\u0600-\u06FF]/.test(String(name || ''))) return en
+  const ar = round === 1
+    ? 'تحية طيبة وبعد،\n\nنود متابعة رسالتنا السابقة التي أرسلنا فيها الملف التعريفي لشركتنا الأسبوع الماضي. نصمم خدماتنا التقنية وفق احتياجات مؤسستكم وميزانيتها، بأسعار تنافسية وعرض سعر واضح مسبقًا.\n\nهل يناسبكم أن نزوركم زيارة قصيرة أو نتواصل معكم هاتفيًا هذا الأسبوع؟\n\nمع خالص التحية والتقدير،\nKS TECH LLC'
+    : 'تحية طيبة وبعد،\n\nهذه رسالة أخيرة منا. إذا احتاجت مؤسستكم في أي وقت إلى دعم تقني موثوق أو شبكات أو كاميرات مراقبة أو برامج أعمال، فنحن قريبون منكم في الخوير، مسقط، ويسعدنا زيارتكم في الوقت الذي يناسبكم.\n\nشكرًا لوقتكم،\nKS TECH LLC'
+  return `${ar}\n\n* * *\n\n${en}`
 }
 
 // IMAP server for reading replies (same mailbox that sent the email)
@@ -733,6 +738,8 @@ const pickFor = (key, list) => list[[...String(key || '')].reduce((a, c) => (a *
 // points from the file as easy sentences, not a bullet list
 const asSentences = (list) => list.slice(0, 3).map((h) => { const t = noDash(h).replace(/[.;:,]+$/, ''); return t ? t[0].toUpperCase() + t.slice(1) + '.' : '' }).filter(Boolean).join(' ')
 
+const HAS_ARABIC = /[\u0600-\u06FF]/
+
 function fileMessage({ file, name: rawName, contact, type, why, attached = true }) {
   const name = noDash(englishName(rawName))
   // portfolio emails end with the name from the file only; resume emails carry name, mobile and location
@@ -792,9 +799,18 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   const p2 = attached
     ? 'Kindly find our company profile attached. We would be happy to visit you for a short meeting at a time that suits you.'
     : `Kindly find our company profile here:\n${file.url}\nWe would be happy to visit you for a short meeting at a time that suits you.`
+  // Arabic name on the listing (likely Omani owned): formal Arabic (fusha) first, English below.
+  // Fixed wording, no names inserted inside Arabic sentences, so the grammar stays correct.
+  const arabic = HAS_ARABIC.test(String(rawName || ''))
+  const arDear = contact === 'General manager' ? 'السيد المدير العام المحترم،' : contact === 'Administrator' ? 'السيد المسؤول الإداري المحترم،' : 'السادة الكرام،'
+  const arBody = [arDear, 'تحية طيبة وبعد،',
+    'نحن شركة KS TECH LLC، ومقرنا في الخوير، مسقط، سلطنة عُمان. نصمم جميع خدماتنا وفق احتياجات مؤسستكم وميزانيتها، وبأسعار تنافسية مع عرض سعر واضح قبل بدء أي عمل. ويتواصل معكم فريقنا المحلي بسرعة عبر الهاتف وواتساب، ويزوركم في موقعكم عند الحاجة.',
+    attached ? 'تجدون مرفقًا الملف التعريفي لشركتنا، ويسعدنا زيارتكم لاجتماع قصير في الوقت الذي يناسبكم.' : `تجدون الملف التعريفي لشركتنا على الرابط التالي، ويسعدنا زيارتكم لاجتماع قصير في الوقت الذي يناسبكم:\n${file.url}`,
+    'مع خالص التحية والتقدير،\nKS TECH LLC\nالخوير، مسقط، سلطنة عُمان'].join('\n\n')
+  const enBody = [`${dear},`, p1, p2, bye].join('\n\n')
   return {
-    subject: `${coName ? `${coName} for ` : 'Company profile for '}${name}${file.niche ? `: ${noDash(file.niche)}` : ''}`.slice(0, 190),
-    body: [`${dear},`, p1, p2, bye].join('\n\n'),
+    subject: (arabic ? `${coName || 'KS TECH LLC'}: خدمات تقنية المعلومات | IT services for ${name}` : `${coName ? `${coName} for ` : 'Company profile for '}${name}${file.niche ? `: ${noDash(file.niche)}` : ''}`).slice(0, 190),
+    body: arabic ? `${arBody}\n\n* * *\n\n${enBody}` : enBody,
     short: `Good day! ${us ? us + ' ' : ''}Whatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${coName ? `\n\n${coName}` : ''}`,
   }
 }
