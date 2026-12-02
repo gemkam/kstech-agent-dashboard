@@ -62,6 +62,21 @@ export async function reviewOutreach({ id, action, message, subject }) {
   return { ok: true }
 }
 
+// Admin: take back an approved email before it is sent (e.g. wrong company). The lead is marked Skipped.
+export async function rejectApproved({ id }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can reject emails.' }
+  const { data: o } = await supabase.from('outreach').select('id, lead_id, client_id, status, leads(business_name, status)').eq('id', id).single()
+  if (!o) return { error: 'Email not found.' }
+  if (o.status !== 'approved') return { error: o.status === 'sent' ? 'Already sent, it cannot be taken back.' : 'This email is not in the approved list.' }
+  const { error } = await supabase.from('outreach').update({ status: 'rejected' }).eq('id', id).eq('status', 'approved')
+  if (error) return { error: 'Could not reject it.' }
+  if (['new', 'approved'].includes(o.leads?.status)) await supabase.from('leads').update({ status: 'skipped', updated_at: new Date().toISOString() }).eq('id', o.lead_id)
+  await supabase.from('agent_events').insert({ client_id: o.client_id, kind: 'clear', message: `Approved email to ${o.leads?.business_name || 'lead'} rejected` })
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+
 // Admin: after sending an approved email, record it as sent
 export async function markSent({ id }) {
   const supabase = createClient()
@@ -840,7 +855,9 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
   const supabase = createClient()
   const file = cleanAttachment(attachment)
   const svc = ['leadgen', 'quotes', 'booking'].includes(service) ? service : 'leadgen'
-  const list = Array.isArray(items) ? items.slice(0, 300) : []
+  // only Oman businesses: skip any listing whose number is not +968
+  const omanOk = (ph) => { const d = String(ph || '').split(/[;,/|]/)[0].replace(/[^\d+]/g, ''); return !d || (d.startsWith('+') ? d.startsWith('+968') : d.startsWith('00') ? d.startsWith('00968') : (d.startsWith('968') || d.length <= 8)) }
+  const list = (Array.isArray(items) ? items.slice(0, 300) : []).filter((b) => omanOk(b?.phone) && omanOk(b?.whatsapp))
   let added = 0, drafts = 0, dup = 0, blocked = 0
   const { data: client } = await supabase.from('clients').select('name, slug').eq('id', clientId).single()
   // KS Tech's own account searching for another company: leave the sender for you to fill in before approving

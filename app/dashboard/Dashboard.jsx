@@ -22,6 +22,7 @@ import {
   removeMailAccount,
   rewriteFileEmails,
   checkReplies,
+  rejectApproved,
   sendFollowup,
   updateLeadEmail,
   startAgentRun,
@@ -462,7 +463,7 @@ export default function Dashboard({
       // "Find customers for": 2 per buyer type (e.g. 4 types = 8 leads). Other searches: the number chosen.
       // Fresh data every time: skip businesses this company has already been shown or saved
       const seenKeys = new Set(!isDemo && isAdmin ? ((await getSeen({ clientId: client.id }))?.keys || []) : [])
-      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)))
+      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)) && lib.omanPhoneOk(b.phone) && lib.omanPhoneOk(b.whatsapp))
       const PER = q.per || lib.PER_TYPE
       const MIN_LEADS = q.targets ? q.targets.length * PER : leadsWanted
       const enough = (list) => (q.targets ? lib.pickPerType(list, PER).length : list.length) >= MIN_LEADS
@@ -2431,6 +2432,12 @@ function ApprovedRow({ o, lead, isAdmin }) {
           </>
         ) : (
           <span className="sub">No {o.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'} for this lead</span>
+        )}
+        {isAdmin && (
+          <button type="button" className="btn btn-danger" disabled={pending}
+            onClick={() => { if (window.confirm(`Reject the email to ${lead?.business_name || 'this lead'}? It will not be sent.`)) done(rejectApproved) }}>
+            Reject
+          </button>
         )}
         {!direct && (
           <button className={opened ? 'btn btn-primary' : 'btn btn-plain'} disabled={pending}
