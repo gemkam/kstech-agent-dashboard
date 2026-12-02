@@ -604,6 +604,12 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
 
   const bye = who ? `Best regards,\n${who}` : 'Best regards'
   const us = who ? `We are ${who}${aHead ? `, ${aHead}` : ''}.` : ''
+  // opening hook: the everyday worry of an Oman business owner, so the reader keeps reading
+  const hook = pickFor(name + 'hook', [
+    'We all know how it goes. One small problem in the office and suddenly the whole day is stuck, customers are waiting and the team is calling someone who never picks up.',
+    'Running a business in Oman is busy enough. The last thing you need is a supplier who is slow to reply, late on site or full of surprise charges at the end.',
+    'Most business owners here tell us the same thing. They do not want big promises, they want someone reliable who answers the phone and gets the job done right the first time.',
+  ])
   const fit = kindOf && reason && !generic
     ? pickFor(name, [
       `Being ${kindOf}, ${name} relies on ${reason} every single day. That is exactly what we do, and we do it with care.`,
@@ -611,14 +617,22 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
       `For ${kindOf} like ${name}, ${reason} has to simply work, every day. Making that happen is our job, and we enjoy it.`,
     ])
     : `We would love to support ${name} and make things a little easier for your team.`
+  // everything shaped around the client, with fair and clear prices
+  const tailored = pickFor(name + 'tail', [
+    `Whatever ${name} needs, big or small, we shape it around your business and your budget. No fixed package forced on you. Our prices are competitive, and you get a clear quotation before any work starts, so there are no surprises later.`,
+    `Every business is different, so whatever you need from us will be planned around how ${name} actually works. Our prices are very competitive, and everything is written in a clear quotation upfront, with no hidden charges.`,
+    `Nothing is one size fits all with us. Whatever the requirement, we build it around ${name}, your people and your budget. You get competitive prices and a clear quotation upfront, so you always know what you are paying for.`,
+  ])
+  // what Oman buyers look for before they trust a supplier
+  const trust = 'What our clients value most is simple: a local team they can actually reach, quick replies on call and WhatsApp, a visit to your site when it is needed, and support in English and Arabic.'
   const snap = snapshot ? `A quick look at what we offer: ${snapshot}` : ''
   return {
     subject: `${who ? `${who} for ` : 'Company profile for '}${name}${file.niche ? `: ${noDash(file.niche)}` : ''}`.slice(0, 190),
-    body: [`${dear},`, `Good day! I hope this email finds you and the team at ${name} doing well. ${us}`.trim(), fit, snap,
-      attached ? 'Kindly find our company profile attached for your kind reference.' : `Kindly find our company profile here:\n${file.url}`,
+    body: [`${dear},`, `Good day! I hope this email finds you and the team at ${name} doing well. ${us}`.trim(), hook, fit, tailored, trust, snap,
+      attached ? 'Kindly find our company profile attached. It only takes a couple of minutes to go through, and you will see the kind of work we do.' : `Kindly find our company profile here. It only takes a couple of minutes to go through:\n${file.url}`,
       'We would be happy to visit you for a short meeting, or have a quick call, at a time that suits you. No pressure at all, just a friendly chat to see how we can help.',
       'Thank you for your time. Looking forward to hearing from you.', bye].filter(Boolean).join('\n\n'),
-    short: `Good day! ${us ? us + ' ' : ''}${fit} Kindly find our company profile here:\n${file.url}${who ? `\n\n${who}` : ''}`,
+    short: `Good day! ${us ? us + ' ' : ''}${fit}\n\nWhatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${who ? `\n\n${who}` : ''}`,
   }
 }
 
