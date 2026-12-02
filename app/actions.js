@@ -958,10 +958,13 @@ const nameKey = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9\u0600-\u0
 export async function getSeen({ clientId }) {
   const supabase = createClient()
   const [a, b] = await Promise.all([
-    supabase.from('seen_businesses').select('name_key').eq('client_id', clientId).limit(5000),
-    supabase.from('leads').select('business_name').eq('client_id', clientId).limit(5000),
+    supabase.from('seen_businesses').select('name_key, email').eq('client_id', clientId).limit(5000),
+    supabase.from('leads').select('business_name, email').eq('client_id', clientId).limit(5000),
   ])
-  return { keys: [...new Set([...(a.data || []).map((r) => r.name_key), ...(b.data || []).map((r) => nameKey(r.business_name))])] }
+  // emails already used (resume or portfolio), so the same company never comes back under another name
+  const mail = (e) => String(e || '').trim().toLowerCase()
+  const emails = [...new Set([...(a.data || []), ...(b.data || [])].map((r) => mail(r.email)).filter((e) => e.includes('@')))]
+  return { keys: [...new Set([...(a.data || []).map((r) => r.name_key), ...(b.data || []).map((r) => nameKey(r.business_name))])], emails }
 }
 export async function markSeen({ clientId, items }) {
   const supabase = createClient()

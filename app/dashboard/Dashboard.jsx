@@ -467,8 +467,11 @@ export default function Dashboard({
 
       // "Find customers for": 2 per buyer type (e.g. 4 types = 8 leads). Other searches: the number chosen.
       // Fresh data every time: skip businesses this company has already been shown or saved
-      const seenKeys = new Set(!isDemo && isAdmin ? ((await getSeen({ clientId: client.id }))?.keys || []) : [])
-      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)) && lib.omanPhoneOk(b.phone) && lib.omanPhoneOk(b.whatsapp) && !lib.neverShow(b))
+      const seen = !isDemo && isAdmin ? ((await getSeen({ clientId: client.id })) || {}) : {}
+      const seenKeys = new Set(seen.keys || [])
+      const seenEmails = new Set(seen.emails || [])
+      const usedEmail = (e) => Boolean(e) && seenEmails.has(String(e).trim().toLowerCase())
+      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)) && !usedEmail(b.email) && lib.omanPhoneOk(b.phone) && lib.omanPhoneOk(b.whatsapp) && !lib.neverShow(b))
       const PER = q.per || lib.PER_TYPE
       const MIN_LEADS = q.targets ? q.targets.length * PER : leadsWanted
       const enough = (list) => (q.targets ? lib.pickPerType(list, PER).length : list.length) >= MIN_LEADS
@@ -590,7 +593,9 @@ export default function Dashboard({
       const lookUp = async (b) => {
         try {
           const r = await lib.findEmailFor(b, signal, isDemo ? null : attachment?.kind || null)
-          if (r?.email) { b.email = r.email; b.emailFrom = r.from || null; b.emailHow = r.how || null; b.contact = r.contact || null }
+          // an email already used before (resume or portfolio) counts as not found, so a new business is picked
+          if (r?.email && usedEmail(r.email)) { b.repeat = true }
+          else if (r?.email) { b.email = r.email; b.emailFrom = r.from || null; b.emailHow = r.how || null; b.contact = r.contact || null }
           if (r?.website && !b.website) b.website = r.website
         } catch { /* keep going */ }
         b.checked = true
