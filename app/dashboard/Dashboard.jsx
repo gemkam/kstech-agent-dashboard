@@ -2953,6 +2953,9 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
           <span className="live-pill"><span className="live-pill-dot" aria-hidden="true" />Live</span>{' '}
           {title}{' '}
           {live.startedAt && <Elapsed from={live.startedAt} to={live.status === 'loading' ? null : live.endedAt} />}
+          {live.status !== 'noplace' && (live.items?.length > 0 || live.status !== 'loading') && (
+            <span className="found-count">{live.status === 'loading' ? `${live.items.length} found so far` : `Found ${live.items.length} ${live.items.length === 1 ? 'company' : 'companies'}`}</span>
+          )}
         </h2>
         <span className="inline-fields">
           {live.status !== 'loading' && <button className="btn btn-plain" onClick={onRetry}>Search again</button>}
