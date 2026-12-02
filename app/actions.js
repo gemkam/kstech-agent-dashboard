@@ -115,7 +115,7 @@ async function accountForKind(supabase, fileKind) {
   return { error: `${fixed} is not connected yet. Add it on Settings > Email accounts with its app password.` }
 }
 
-// Short, warm follow-up. Round 1 one week after the first email, round 2 a week later.
+// Short, warm follow-up. Round 1 eight days after the first email, round 2 two weeks after that.
 function followupText({ kind, name, round = 1 }) {
   const co = String(name || '').trim() || 'your team'
   if (kind === 'resume') {
@@ -205,7 +205,7 @@ export async function checkReplies({ clientId }) {
   return { ok: true, checked, replied, auto, problems }
 }
 
-// Admin: send a due follow-up from the same Gmail, as "Re:" to the first email. A second one is planned a week later.
+// Admin: send a due follow-up from the same Gmail, as "Re:" to the first email. A second one is planned two weeks later.
 export async function sendFollowup({ id, message }) {
   const supabase = createClient()
   if (!(await isAdminUser(supabase))) return { error: 'Only admins can send follow-ups.' }
@@ -237,7 +237,7 @@ export async function sendFollowup({ id, message }) {
   if ((count || 1) < MAX_FOLLOWUPS) {
     await supabase.from('followups').insert({
       lead_id: f.lead_id, outreach_id: f.outreach_id, client_id: f.client_id,
-      due_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+      due_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
       draft_message: followupText({ kind: o.file_kind, name: o.leads?.business_name, round: 2 }),
     })
   }
