@@ -3270,6 +3270,12 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       {attachment?.kind === 'resume' && an && !an.error && (
         <>
           <label className="audience-pick">
+            <span className="sub">How you introduce yourself ("I am ...")</span>
+            <input defaultValue={an.headline || ''} key={`${attachment.url}-hd-${an.headline || ''}`} disabled={disabled} maxLength={120}
+              placeholder="e.g. IT Operations professional with 17 years of experience at UTAS Muscat"
+              onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.headline || '')) onChange({ ...attachment, analysis: { ...an, headline: v } }) }} />
+          </label>
+          <label className="audience-pick">
             <span className="sub">Mobile number (under Best regards)</span>
             <input defaultValue={an.phone || ''} key={`${attachment.url}-ph-${an.phone || ''}`} disabled={disabled} maxLength={30}
               placeholder="e.g. +968 9731 2049" inputMode="tel"
