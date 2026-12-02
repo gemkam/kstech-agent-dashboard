@@ -14,3 +14,6 @@ drop policy if exists "admins manage mail accounts" on public.mail_accounts;
 create policy "admins manage mail accounts" on public.mail_accounts for all to authenticated
   using (exists (select 1 from public.profiles p where p.user_id = auth.uid() and p.role = 'admin'))
   with check (exists (select 1 from public.profiles p where p.user_id = auth.uid() and p.role = 'admin'));
+
+-- the logged-in dashboard user needs table access (the policy above still limits it to admins)
+grant select, insert, update, delete on table public.mail_accounts to authenticated;
