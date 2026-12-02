@@ -847,15 +847,15 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   const sw = softwareFor(`${rawName || ''}`, type)
   const p1 = `Good day! ${us ? us + ' ' : ''}${svc ? `We offer ${lowFirst(svc)}. ` : ''}For ${shortCo}, we also build ${sw.en}. ${main}`
   const p2 = attached
-    ? 'Kindly find our company profile attached. We would be happy to visit you for a short meeting at a time that suits you.'
-    : `Kindly find our company profile here:\n${file.url}\nWe would be happy to visit you for a short meeting at a time that suits you.`
+    ? 'Kindly find our company profile attached. Every good partnership starts with one short meeting, and we would be glad to visit you at a time that suits you.'
+    : `Kindly find our company profile here:\n${file.url}\nEvery good partnership starts with one short meeting, and we would be glad to visit you at a time that suits you.`
   // Arabic name on the listing (likely Omani owned): formal Arabic (fusha) first, English below.
   // Fixed wording, no names inserted inside Arabic sentences, so the grammar stays correct.
   const arabic = HAS_ARABIC.test(String(rawName || ''))
   const arDear = contact === 'General manager' ? 'السيد المدير العام المحترم،' : contact === 'Administrator' ? 'السيد المسؤول الإداري المحترم،' : 'السادة الكرام،'
   const arBody = [arDear, 'تحية طيبة وبعد،',
     `نحن شركة KS TECH LLC، ومقرنا في الخوير، مسقط، سلطنة عُمان. ومن الحلول التي نقدمها لمؤسستكم: ${sw.ar}. نصمم جميع خدماتنا وفق احتياجات مؤسستكم وميزانيتها، وبأسعار تنافسية مع عرض سعر واضح قبل بدء أي عمل. ويتواصل معكم فريقنا المحلي بسرعة عبر الهاتف وواتساب، ويزوركم في موقعكم عند الحاجة.`,
-    attached ? 'تجدون مرفقًا الملف التعريفي لشركتنا، ويسعدنا زيارتكم لاجتماع قصير في الوقت الذي يناسبكم.' : `تجدون الملف التعريفي لشركتنا على الرابط التالي، ويسعدنا زيارتكم لاجتماع قصير في الوقت الذي يناسبكم:\n${file.url}`,
+    attached ? 'تجدون مرفقًا الملف التعريفي لشركتنا. وكل شراكة ناجحة تبدأ بلقاء قصير، ويسعدنا زيارتكم في الوقت الذي يناسبكم.' : `تجدون الملف التعريفي لشركتنا على الرابط التالي:\n${file.url}\nوكل شراكة ناجحة تبدأ بلقاء قصير، ويسعدنا زيارتكم في الوقت الذي يناسبكم.`,
     'مع خالص التحية والتقدير،\nKS TECH LLC\nالخوير، مسقط، سلطنة عُمان'].join('\n\n')
   const enBody = [`${dear},`, p1, p2, bye].join('\n\n')
   return {
