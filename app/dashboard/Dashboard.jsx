@@ -1263,6 +1263,7 @@ export default function Dashboard({
                 <p className="muted small">Choose light or dark. It is remembered on this device.</p>
                 <div className="settings-row"><ThemeToggle labeled /></div>
               </section>
+              {isAdmin && !isDemo && <EmailAccounts />}
               {mailboxPanel}
               <section className="panel">
                 <h2>Account</h2>
