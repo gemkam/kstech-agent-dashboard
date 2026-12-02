@@ -12,6 +12,9 @@ const LEAD_STATUSES = ['new', 'approved', 'skipped', 'contacted', 'replied', 'me
 const FOLLOWUP_DAYS = 8
 // Follow-ups stop after this many, even with no reply
 const MAX_FOLLOWUPS = 2
+// Two different candidates' CVs never go to the same company within this many days
+const CANDIDATE_GAP_DAYS = 7
+const BOUNCE_LABEL = 'Bounced'
 
 export async function updateLead({ id, status, notes }) {
   if (!LEAD_STATUSES.includes(status)) return { error: 'Unknown status.' }
@@ -84,10 +87,16 @@ export async function markSent({ id }) {
   const supabase = createClient()
   const { data: o, error } = await supabase
     .from('outreach')
-    .select('id, lead_id, client_id, message_draft, file_kind, leads(business_name, status)')
+    .select('id, lead_id, client_id, message_draft, file_kind, candidate_id, leads(business_name, status)')
     .eq('id', id)
     .single()
   if (error || !o) return { error: 'Email not found.' }
+  // candidates: no follow-ups unless they paid for them (Settings > Candidates > Follow-ups)
+  let planFollowup = true
+  if (o.candidate_id) {
+    const { data: c } = await supabase.from('candidates').select('followups').eq('id', o.candidate_id).single()
+    planFollowup = Boolean(c?.followups)
+  }
 
   const now = new Date().toISOString()
   const { error: upErr } = await supabase
@@ -100,7 +109,7 @@ export async function markSent({ id }) {
     await supabase.from('leads').update({ status: 'contacted', updated_at: now }).eq('id', o.lead_id)
   }
   const due = new Date(Date.now() + FOLLOWUP_DAYS * 86400000).toISOString().slice(0, 10)
-  await supabase.from('followups').insert({
+  if (planFollowup) await supabase.from('followups').insert({
     lead_id: o.lead_id,
     outreach_id: o.id,
     client_id: o.client_id,
@@ -117,8 +126,17 @@ export async function markSent({ id }) {
 }
 
 // Which Gmail sends: resume emails from the personal Gmail, everything else from the company Gmail
-async function accountForKind(supabase, fileKind) {
+async function accountForKind(supabase, fileKind, candidateId) {
   const { envAccount, decrypt } = await import('@/lib/mailAccounts')
+  // a candidate's CV always goes from his own Gmail
+  if (candidateId) {
+    const { data: c } = await supabase.from('candidates').select('name, email, mail_account_id').eq('id', candidateId).single()
+    if (!c) return { error: 'This candidate was removed.' }
+    const { data: r } = c.mail_account_id ? await supabase.from('mail_accounts').select('email, display_name, provider, smtp_host, smtp_port, secret').eq('id', c.mail_account_id).single() : { data: null }
+    if (!r) return { error: `${c.name}'s Gmail is not connected. Add it again on Settings > Candidates.` }
+    try { return { acc: { email: r.email, display_name: c.name, provider: r.provider, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) }, candidate: true } }
+    catch { return { error: `Could not unlock ${c.name}'s Gmail. Add his app password again.` } }
+  }
   const want = fileKind === 'resume' ? 'resume' : 'company'
   const { data: list } = await supabase.from('mail_accounts').select('id, email, display_name, provider, smtp_host, smtp_port, secret, purpose').order('created_at')
   const rows = list || []
@@ -170,7 +188,7 @@ export async function checkReplies({ clientId }) {
   if (!(await isAdminUser(supabase))) return { error: 'Only admins can check replies.' }
   const since = new Date(Date.now() - 60 * 86400000).toISOString()
   const { data: rows, error } = await supabase.from('outreach')
-    .select('id, lead_id, client_id, file_kind, sent_at, status, channel, leads(business_name, email, status)')
+    .select('id, lead_id, client_id, file_kind, candidate_id, sent_at, status, channel, leads(business_name, email, status)')
     .eq('client_id', clientId).eq('channel', 'email').eq('status', 'sent').gte('sent_at', since).limit(400)
   if (error) return { error: 'Could not read sent emails.' }
   const sent = (rows || []).filter((o) => o.leads?.email)
@@ -179,16 +197,37 @@ export async function checkReplies({ clientId }) {
   const { ImapFlow } = await import('imapflow')
   let replied = 0, auto = 0, checked = 0, bounced = 0
   const problems = []
-  for (const kind of ['company', 'resume']) {
-    const list = sent.filter((o) => (o.file_kind === 'resume' ? 'resume' : 'company') === kind)
+  // one mailbox per group: company Gmail, your own resume Gmail, and each candidate's own Gmail
+  const groups = [
+    { kind: null, list: sent.filter((o) => o.file_kind !== 'resume') },
+    { kind: 'resume', list: sent.filter((o) => o.file_kind === 'resume' && !o.candidate_id) },
+    ...[...new Set(sent.filter((o) => o.candidate_id).map((o) => o.candidate_id))]
+      .map((cid) => ({ kind: 'resume', cid, list: sent.filter((o) => o.candidate_id === cid) })),
+  ]
+  for (const g of groups) {
+    const list = g.list
     if (!list.length) continue
-    const picked = await accountForKind(supabase, kind === 'resume' ? 'resume' : null)
+    const picked = await accountForKind(supabase, g.kind, g.cid)
     if (picked.error) { problems.push(picked.error); continue }
     const acc = picked.acc
     const host = IMAP_HOSTS[acc.provider] || IMAP_HOSTS.gmail
     const client = new ImapFlow({ host, port: 993, secure: true, auth: { user: acc.email, pass: acc.pass }, logger: false })
     try {
       await client.connect()
+      // candidates: bounces are kept out of their inbox, in the "Bounced" label (his Gmail filter does the same)
+      const inFolder = new Set()
+      if (g.cid) {
+        await client.mailboxCreate(BOUNCE_LABEL).catch(() => {})
+        try {
+          const bl = await client.getMailboxLock(BOUNCE_LABEL)
+          try {
+            for (const o of list) {
+              const ids = (await client.search({ from: 'mailer-daemon', body: o.leads.email.toLowerCase(), since: new Date(o.sent_at) }, { uid: true })) || []
+              if (ids.length) inFolder.add(o.id)
+            }
+          } finally { bl.release() }
+        } catch { /* no Bounced label yet */ }
+      }
       const lock = await client.getMailboxLock('INBOX')
       try {
         for (const o of list) {
@@ -203,7 +242,8 @@ export async function checkReplies({ clientId }) {
             ...(domain ? ((await client.search({ from: `@${domain}`, subject: 'Undeliverable', since: after }, { uid: true })) || []) : []),
             ...(domain ? ((await client.search({ from: `@${domain}`, body: "couldn't be", since: after }, { uid: true })) || []) : []),
           ]
-          if (bounceIds.length) {
+          if (bounceIds.length && g.cid) await client.messageMove([...new Set(bounceIds)], BOUNCE_LABEL, { uid: true }).catch(() => {})
+          if (bounceIds.length || inFolder.has(o.id)) {
             bounced++
             await supabase.from('outreach').update({ status: 'no_reply' }).eq('id', o.id)
             await supabase.from('followups').update({ done: true }).eq('outreach_id', o.id).eq('done', false)
@@ -253,13 +293,13 @@ export async function sendFollowup({ id, message }) {
   const { data: f } = await supabase.from('followups').select('id, lead_id, client_id, outreach_id, draft_message, done').eq('id', id).single()
   if (!f) return { error: 'Follow-up not found.' }
   if (f.done) return { error: 'Already done.' }
-  const { data: o } = await supabase.from('outreach').select('id, subject, file_kind, status, sender_name, leads(business_name, email, status, do_not_contact)').eq('id', f.outreach_id).single()
+  const { data: o } = await supabase.from('outreach').select('id, subject, file_kind, status, sender_name, candidate_id, leads(business_name, email, status, do_not_contact)').eq('id', f.outreach_id).single()
   if (!o) return { error: 'The first email was not found.' }
   if (o.status === 'replied' || ['replied', 'meeting', 'won', 'lost'].includes(o.leads?.status)) return { error: 'They already replied, so no follow-up is needed.' }
   if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
   const to = o.leads?.email
   if (!to) return { error: 'This lead has no email address.' }
-  const picked = await accountForKind(supabase, o.file_kind)
+  const picked = await accountForKind(supabase, o.file_kind, o.candidate_id)
   if (picked.error) return { error: picked.error }
   const acc = picked.acc
   const text = String(message || f.draft_message || '').trim() || followupText({ kind: o.file_kind, name: o.leads?.business_name })
@@ -313,7 +353,7 @@ export async function mailReady() {
   const { envAccount, canStore } = await import('@/lib/mailAccounts')
   const env = envAccount()
   const { data } = await supabase.from('mail_accounts').select('id, email, display_name, provider, purpose').order('created_at')
-  const accounts = [...(env ? [{ id: 'env', email: env.email, display_name: null, provider: 'gmail', purpose: 'any' }] : []), ...(data || [])]
+  const accounts = [...(env ? [{ id: 'env', email: env.email, display_name: null, provider: 'gmail', purpose: 'any' }] : []), ...(data || []).filter((a) => a.purpose !== 'candidate')]
   return { ready: accounts.length > 0, accounts, canAdd: canStore(), tableReady: Array.isArray(data) }
 }
 
@@ -399,9 +439,19 @@ export async function sendEmailNow({ id, accountId }) {
     } catch { /* no file for this email */ }
   }
 
-  const picked = await accountForKind(supabase, o.file_kind)
+  const picked = await accountForKind(supabase, o.file_kind, o.candidate_id)
   if (picked.error) return { error: picked.error }
   const acc = picked.acc
+  // candidates: check the mailbox really exists first, so no "address not found" lands in his inbox
+  if (o.candidate_id) {
+    const v = await verifyMailbox(to)
+    if (v === 'bad') {
+      const { data: ld } = await supabase.from('leads').select('notes').eq('id', o.lead_id).single()
+      const note = `Email bounced (${to} checked before sending: mailbox does not exist). Find another email or visit.`
+      if (!String(ld?.notes || '').includes('Email bounced')) await supabase.from('leads').update({ notes: [ld?.notes, note].filter(Boolean).join('\n'), updated_at: new Date().toISOString() }).eq('id', o.lead_id)
+      return { error: `${to} does not exist (checked before sending). Not sent, so nothing reaches the candidate. Find another email or reject this one.` }
+    }
+  }
 
   const attachments = []
   if (o.attachment_url) {
@@ -437,7 +487,7 @@ export async function rewriteFileEmails({ clientId, attachment }) {
     'IT for guest Wi-Fi, POS and systems': 'IT staff for guest Wi-Fi, POS and systems', 'Company IT support and administration': 'IT support and administration' }
   let wrong = 0
   const { data: rows, error } = await supabase.from('outreach')
-    .select('id, status, channel, file_kind, message_draft, leads(business_name, email, website, category, suggested_service, why_chosen)')
+    .select('id, status, channel, file_kind, candidate_id, message_draft, leads(business_name, email, website, category, suggested_service, why_chosen)')
     .eq('client_id', clientId).in('status', ['draft', 'approved']).eq('channel', 'email')
   if (error) return { error: 'Could not load the emails.' }
   const isFileEmail = (o) => o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')
@@ -445,7 +495,8 @@ export async function rewriteFileEmails({ clientId, attachment }) {
   // only emails of this file's kind: a resume never goes into a company email, or the other way round
   const sameKind = (o) => o.file_kind ? o.file_kind === file.kind
     : file.kind === 'resume' ? /\bCV\b|resume|apply/i.test(o.message_draft || '') : /company profile/i.test(o.message_draft || '')
-  for (const o of (rows || []).filter(isFileEmail).filter(sameKind)) {
+  const sameOwner = (o) => file.kind !== 'resume' || (o.candidate_id || null) === (file.candidateId || null)
+  for (const o of (rows || []).filter(isFileEmail).filter(sameKind).filter(sameOwner)) {
     const l = o.leads || {}
     if (!l.business_name) continue
     const type = String(l.category || '').replace(/_/g, ' ')
@@ -722,7 +773,9 @@ function cleanAttachment(a) {
   const url = String(a.url || '')
   if (!url.startsWith(base) || url.length > 500) return null
   const an = a.analysis || {}
+  const cid = a.kind === 'resume' && /^[0-9a-f-]{36}$/i.test(String(a.candidateId || '')) ? a.candidateId : null
   return {
+    candidateId: cid,
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
     phone: clean(an.phone, 30), location: clean(an.location, 80),
@@ -952,6 +1005,18 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
   const { data: client } = await supabase.from('clients').select('name, slug').eq('id', clientId).single()
   // KS Tech's own account searching for another company: leave the sender for you to fill in before approving
   const sender = !client || client.slug === 'kstech' ? '[company name]' : client.name
+  // another candidate's CV went to this company in the last 7 days: no email for this one
+  const taken = { emails: new Set(), names: new Set() }
+  if (file?.candidateId) {
+    const since = new Date(Date.now() - CANDIDATE_GAP_DAYS * 86400000).toISOString()
+    const { data: recent } = await supabase.from('outreach').select('candidate_id, leads(email, business_name)')
+      .not('candidate_id', 'is', null).neq('candidate_id', file.candidateId).neq('status', 'rejected').gte('created_at', since).limit(3000)
+    for (const r of recent || []) {
+      if (r.leads?.email) taken.emails.add(r.leads.email.toLowerCase())
+      if (r.leads?.business_name) taken.names.add(r.leads.business_name.toLowerCase().trim())
+    }
+  }
+  let gap = 0
   for (const b of list) {
     const name = clean(b.name, 120)
     if (!name) continue
@@ -986,6 +1051,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     // email first when one was found, otherwise WhatsApp
     const channel = row.email ? 'email' : row.phone ? 'whatsapp' : null
     if (!channel) continue
+    if (file && file.candidateId && (taken.emails.has(String(row.email || '').toLowerCase()) || taken.names.has(name.toLowerCase().trim()))) { gap++; continue }
     if (file) {
       // Resume or company portfolio: one email (or WhatsApp if no email) with the file link
       const msg = fileMessage({ file, name, contact: b.contact, type: b.target || b.type, why: b.offer })
@@ -997,8 +1063,8 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
       }
       // the file goes with the email as a real attachment (needs the attachment columns, see supabase/2026-12-02_attachments.sql)
       let { error: fErr } = await supabase.from('outreach').insert(channel === 'email'
-        ? { ...row, attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: file.kind }
-        : row)
+        ? { ...row, attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: file.kind, candidate_id: file.candidateId || null }
+        : { ...row, candidate_id: file.candidateId || null })
       if (fErr && channel === 'email') {
         // attachment columns not added: save the file details next to the file in storage instead
         const { data: o2, error: e2 } = await supabase.from('outreach').insert(row).select('id').single()
@@ -1039,7 +1105,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     })
   }
   revalidatePath('/dashboard')
-  return { ok: true, added, drafts, dup, blocked }
+  return { ok: true, added, drafts, dup, blocked, gap }
 }
 
 // Admin: write a message draft for a lead (goes to the client for approval)
@@ -1082,4 +1148,110 @@ export async function signOut() {
   const supabase = createClient()
   await supabase.auth.signOut()
   redirect('/login')
+}
+
+
+// Mailbox check before a candidate's email goes out (Hunter, needs HUNTER_API_KEY in Vercel).
+// 'bad' = the mailbox does not exist. Anything else (or no key, or no credits) = send.
+async function verifyMailbox(email) {
+  const key = process.env.HUNTER_API_KEY
+  if (!key || !email) return 'unknown'
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), 12000)
+  try {
+    const res = await fetch(`https://api.hunter.io/v2/email-verifier?email=${encodeURIComponent(email)}&api_key=${encodeURIComponent(key)}`, { cache: 'no-store', signal: ctrl.signal })
+    if (!res.ok) return 'unknown'
+    const d = (await res.json())?.data || {}
+    return d.status === 'invalid' || d.result === 'undeliverable' ? 'bad' : 'ok'
+  } catch { return 'unknown' } finally { clearTimeout(t) }
+}
+
+// ---------- Candidates: people whose CVs go out from their own Gmail ----------
+
+export async function listCandidates() {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { candidates: [] }
+  const { data, error } = await supabase.from('candidates').select('id, name, job_title, cv_url, cv_name, cv_path, analysis, email, followups, created_at').order('created_at')
+  if (error) return { candidates: [], error: /relation|does not exist/i.test(error.message) ? 'Run the candidates SQL in Supabase first.' : 'Could not load candidates.' }
+  const ids = (data || []).map((c) => c.id)
+  const sentBy = {}
+  if (ids.length) {
+    const { data: rows } = await supabase.from('outreach').select('candidate_id, status, sent_at, leads(business_name, email)')
+      .in('candidate_id', ids).in('status', ['sent', 'replied', 'no_reply']).order('sent_at', { ascending: false }).limit(3000)
+    for (const r of rows || []) (sentBy[r.candidate_id] ||= []).push({ name: r.leads?.business_name, email: r.leads?.email, at: r.sent_at, status: r.status })
+  }
+  return { candidates: (data || []).map((c) => ({ ...c, sent: sentBy[c.id] || [] })) }
+}
+
+// Add a candidate: his Gmail and app password are tested first, then saved (password encrypted)
+export async function addCandidate({ name, jobTitle, email, password, cv }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can add candidates.' }
+  const { canStore, encrypt, makeTransport, PROVIDERS } = await import('@/lib/mailAccounts')
+  if (!canStore()) return { error: 'Add MAIL_SECRET in Vercel first, then redeploy.' }
+  const nm = clean(name, 80)
+  const addr = clean(email, 120)?.toLowerCase()
+  const pass = String(password || '').replace(/\s+/g, '')
+  if (!nm) return { error: 'Enter the candidate name.' }
+  if (!addr || !/^[^@\s]+@gmail\.com$/i.test(addr)) return { error: 'Enter his Gmail address (name@gmail.com).' }
+  if (!pass) return { error: 'Enter his Gmail app password.' }
+  const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
+  if (!cv?.url || !String(cv.url).startsWith(base)) return { error: 'Upload his CV first.' }
+  const smtp = PROVIDERS.gmail || { host: 'smtp.gmail.com', port: 465 }
+  try {
+    const t = await makeTransport({ host: smtp.host, port: smtp.port, user: addr, pass })
+    await t.verify()
+  } catch (e) {
+    return { error: `Could not sign in to ${addr}: ${String(e?.message || e).slice(0, 120)}. Check the app password.` }
+  }
+  const { data: existing } = await supabase.from('mail_accounts').select('id, purpose').eq('email', addr).maybeSingle()
+  if (existing && existing.purpose !== 'candidate') return { error: `${addr} is already one of your own sending accounts.` }
+  const { data: acc, error: aErr } = await supabase.from('mail_accounts').upsert({
+    email: addr, display_name: nm, provider: 'gmail', smtp_host: smtp.host, smtp_port: smtp.port, secret: encrypt(pass), purpose: 'candidate',
+  }, { onConflict: 'email' }).select('id').single()
+  if (aErr || !acc) return { error: 'Could not save his Gmail.' }
+  const { data: c, error } = await supabase.from('candidates').insert({
+    name: nm, job_title: clean(jobTitle, 80), email: addr, mail_account_id: acc.id,
+    cv_url: cv.url, cv_name: clean(cv.name, 120), cv_path: clean(cv.path, 300),
+  }).select('id').single()
+  if (error) return { error: /relation|does not exist/i.test(error.message) ? 'Run the candidates SQL in Supabase first.' : 'Could not save the candidate.' }
+  return { ok: true, id: c.id }
+}
+
+export async function updateCandidate({ id, followups, analysis, jobTitle, cv, name }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can change candidates.' }
+  const up = {}
+  if (typeof followups === 'boolean') up.followups = followups
+  if (analysis && typeof analysis === 'object') up.analysis = analysis
+  if (jobTitle !== undefined) up.job_title = clean(jobTitle, 80)
+  if (name !== undefined && clean(name, 80)) up.name = clean(name, 80)
+  if (cv?.url) {
+    const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
+    if (!String(cv.url).startsWith(base)) return { error: 'Upload the CV here.' }
+    Object.assign(up, { cv_url: cv.url, cv_name: clean(cv.name, 120), cv_path: clean(cv.path, 300), analysis: null })
+  }
+  const { error } = await supabase.from('candidates').update(up).eq('id', id)
+  if (error) return { error: 'Could not save.' }
+  // follow-ups switched off: planned ones for this candidate are cancelled
+  if (followups === false) {
+    const { data: os } = await supabase.from('outreach').select('id').eq('candidate_id', id).limit(3000)
+    const ids = (os || []).map((o) => o.id)
+    if (ids.length) await supabase.from('followups').update({ done: true }).in('outreach_id', ids).eq('done', false)
+  }
+  return { ok: true }
+}
+
+// Remove a candidate and his saved Gmail password. Emails already sent stay in Reports.
+export async function removeCandidate({ id }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can remove candidates.' }
+  const { data: c } = await supabase.from('candidates').select('mail_account_id').eq('id', id).single()
+  const { data: os } = await supabase.from('outreach').select('id').eq('candidate_id', id).in('status', ['draft', 'approved']).limit(3000)
+  if (os?.length) await supabase.from('outreach').update({ status: 'rejected' }).in('id', os.map((o) => o.id))
+  const { error } = await supabase.from('candidates').delete().eq('id', id)
+  if (error) return { error: 'Could not remove.' }
+  if (c?.mail_account_id) await supabase.from('mail_accounts').delete().eq('id', c.mail_account_id).eq('purpose', 'candidate')
+  revalidatePath('/dashboard')
+  return { ok: true }
 }

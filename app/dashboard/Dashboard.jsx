@@ -7,6 +7,10 @@ import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets, omanPhoneOk } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
 import {
+  listCandidates,
+  addCandidate,
+  updateCandidate,
+  removeCandidate,
   getSeen,
   markSeen,
   forgetSeen,
@@ -1152,6 +1156,7 @@ export default function Dashboard({
               <div className="side">
                 {activityPanel}
                 {isAdmin && !isDemo && <SearchCredits />}
+              {isAdmin && !isDemo && <Candidates client={client} />}
               {isAdmin && !isDemo && <EmailAccounts />}
               {mailboxPanel}
                 {followupsPanel}
@@ -2372,12 +2377,201 @@ function SearchCredits() {
       <h2>Search credits</h2>
       <p className="muted small">Live from each provider. Map and Yellow Pages searches are free and not counted here.</p>
       {row('Tavily (email finder)', d?.tavily, '1 credit per email look up. Free plan refills monthly.', 'https://app.tavily.com')}
+      {row('Hunter (checks candidate emails)', d?.hunter, '1 check per candidate email, so wrong addresses never bounce into his inbox. Free plan refills monthly.', 'https://hunter.io/dashboard')}
       {row('Serper (Google)', d?.serper, 'Google Maps search uses 3 credits. Web search uses 1. Free credits do not refill.', 'https://serper.dev/dashboard')}
       {err && <p className="error">{err}</p>}
       <div className="settings-row">
         <button type="button" className="btn btn-ghost" onClick={load} disabled={busy}>{busy ? 'Checking...' : 'Refresh'}</button>
         {d?.checked && <span className="sub">Checked {new Date(d.checked).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>}
       </div>
+    </section>
+  )
+}
+
+// Candidates: people whose CVs go out from their own Gmail (Settings > Candidates, picked on Find customers)
+let candPromise = null
+const candListeners = new Set()
+function reloadCandidates() {
+  candPromise = listCandidates().catch(() => ({ candidates: [], failed: true }))
+  candPromise.then((x) => candListeners.forEach((f) => f(x)))
+  return candPromise
+}
+function useCandidates(on = true) {
+  const [r, setR] = useState(null)
+  useEffect(() => {
+    if (!on) return
+    candListeners.add(setR)
+    if (!candPromise) reloadCandidates()
+    else candPromise.then(setR)
+    return () => { candListeners.delete(setR) }
+  }, [on])
+  return r
+}
+
+// WhatsApp text for a candidate: how to keep "address not found" mails out of his inbox
+const BOUNCE_FILTER_STEPS = `Salam
+
+Please do this once in your Gmail so error mails stay out of your inbox
+
+1 Open Gmail on a computer and type in the search bar
+from:mailer-daemon
+
+2 Click the filter icon at the end of the search bar then Create filter
+
+3 Tick Skip the Inbox and tick Apply the label then choose New label and name it Bounced
+
+4 Click Create filter
+
+Thank you`
+
+function sentListText(c) {
+  const lines = (c.sent || []).map((x) => `${x.name || 'Company'}${x.email ? ` ${x.email}` : ''}`)
+  return `Salam ${c.name.split(' ')[0]}
+
+Your CV was sent to these ${lines.length} companies
+
+${lines.join('\n')}
+
+If any of them reply please answer them quickly`
+}
+
+function Candidates({ client }) {
+  const data = useCandidates(true)
+  const [open, setOpen] = useState(false)
+  const [f, setF] = useState({ name: '', jobTitle: '', email: '', password: '' })
+  const [cv, setCv] = useState(null)
+  const [stage, setStage] = useState('')
+  const [msg, setMsg] = useState('')
+  const [showSent, setShowSent] = useState(null)
+  const [pending, startTransition] = useTransition()
+  const inputRef = useRef(null)
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const list = data?.candidates || []
+
+  async function uploadCv(file) {
+    setMsg('')
+    if (!file) return
+    if (!/\.(pdf|docx?|jpe?g|png|webp)$/i.test(file.name)) { setMsg('Use a PDF, Word or photo file for the CV.'); return }
+    try {
+      if (file.size > MAX_FILE_MB * 1024 * 1024) {
+        const { shrinkToFit } = await import('@/lib/compressFile')
+        setStage('Compressing...')
+        file = await shrinkToFit(file, MAX_FILE_MB, (t) => setStage(t))
+      }
+      setStage('Uploading...')
+      const { createClient } = await import('@/lib/supabase/client')
+      const supabase = createClient()
+      const safe = file.name.replace(/[^\w.\-]+/g, '_').slice(-80)
+      const path = `${client.id}/candidates/${Date.now()}-${safe}`
+      const { error } = await supabase.storage.from('portfolios').upload(path, file, { contentType: file.type || undefined, upsert: false })
+      if (error) throw error
+      const { data: pub } = supabase.storage.from('portfolios').getPublicUrl(path)
+      setCv({ name: file.name, url: pub.publicUrl, path })
+    } catch (e) { setMsg(`CV upload failed: ${String(e?.message || 'try again').slice(0, 120)}`) }
+    setStage('')
+    if (inputRef.current) inputRef.current.value = ''
+  }
+
+  function save() {
+    setMsg('')
+    startTransition(async () => {
+      const r = await addCandidate({ ...f, cv })
+      if (r?.error) { setMsg(r.error); return }
+      setStage('Analyzing...')
+      try {
+        const an = await analyzeUpload({ url: cv.url, kind: 'resume' })
+        if (!an.error) {
+          await updateCandidate({ id: r.id, analysis: { niche: an.niche, summary: an.summary, how: an.how, targets: an.targets,
+            person: f.name.trim() || an.person, headline: an.headline || f.jobTitle, highlights: an.highlights || [], phone: an.phone || '', location: an.location || '' } })
+        }
+      } catch { /* analyzed again when picked on Find customers */ }
+      setStage('')
+      setMsg(`Saved ${f.name}. Pick him on Find customers under Resume / CV.`)
+      setF({ name: '', jobTitle: '', email: '', password: '' }); setCv(null); setOpen(false)
+      reloadCandidates()
+    })
+  }
+  function toggleFollowups(c) {
+    startTransition(async () => {
+      const r = await updateCandidate({ id: c.id, followups: !c.followups })
+      setMsg(r?.error || (c.followups ? `Follow-ups off for ${c.name}.` : `Follow-ups on for ${c.name}. Bill him for this extra.`))
+      reloadCandidates()
+    })
+  }
+  function remove(c) {
+    if (!window.confirm(`Remove ${c.name}? His saved Gmail password is deleted and his unsent drafts are cancelled.`)) return
+    startTransition(async () => {
+      const r = await removeCandidate({ id: c.id })
+      setMsg(r?.error || `Removed ${c.name}. Ask him to delete the app password in his Google account too.`)
+      reloadCandidates()
+    })
+  }
+  async function copy(text, done) {
+    try { await navigator.clipboard.writeText(text); setMsg(done) } catch { setMsg('Could not copy on this device.') }
+  }
+
+  return (
+    <section className="panel email-accounts">
+      <h2>Candidates</h2>
+      <p className="muted small">Each candidate's CV goes from his own Gmail, so replies reach him directly. The same company never gets two candidates' CVs within 7 days.</p>
+      {!data && <p className="muted small">Loading...</p>}
+      {data?.failed && (
+        <div className="settings-row">
+          <p className="error" style={{ margin: 0 }}>Could not load candidates. The dashboard was updated, so this page is old.</p>
+          <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
+        </div>
+      )}
+      {data?.error && <p className="error">{data.error}</p>}
+      {data && !data.failed && (
+        <ul className="acct-list">
+          {list.map((c) => (
+            <li key={c.id} style={{ flexDirection: 'column', alignItems: 'stretch', borderTop: '1px solid var(--hair-2)', paddingTop: '0.5rem' }}>
+              <span><strong>{c.name}</strong>{c.job_title ? `, ${c.job_title}` : ''}</span>
+              <span className="sub">{c.email}{c.cv_url ? <> · <a href={c.cv_url} target="_blank" rel="noreferrer">📎 {c.cv_name || 'CV'}</a></> : ''}</span>
+              <label className="sub" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <input type="checkbox" checked={c.followups} disabled={pending} onChange={() => toggleFollowups(c)} />
+                Follow-ups and reply checking (paid extra)
+              </label>
+              <span className="settings-row" style={{ margin: 0 }}>
+                <button type="button" className="link-btn small" onClick={() => setShowSent(showSent === c.id ? null : c.id)}>
+                  Sent to {c.sent.length} {c.sent.length === 1 ? 'company' : 'companies'}
+                </button>
+                {c.sent.length > 0 && <button type="button" className="link-btn small" onClick={() => copy(sentListText(c), `Copied ${c.name}'s list. Paste it in WhatsApp.`)}>Copy list for WhatsApp</button>}
+                <button type="button" className="link-btn small" onClick={() => copy(BOUNCE_FILTER_STEPS, 'Copied the Gmail filter steps. Send them to him on WhatsApp.')}>Copy Gmail filter steps</button>
+                <button type="button" className="link-btn small" disabled={pending} onClick={() => remove(c)}>Remove</button>
+              </span>
+              {showSent === c.id && (
+                <ul className="sub" style={{ margin: '0.2rem 0 0.4rem 1rem' }}>
+                  {c.sent.map((x, i) => <li key={i}>{x.name}{x.email ? ` (${x.email})` : ''}{x.at ? `, ${fmtDate(x.at)}` : ''}{x.status === 'replied' ? ' ✓ replied' : ''}</li>)}
+                  {!c.sent.length && <li>Nothing sent yet.</li>}
+                </ul>
+              )}
+            </li>
+          ))}
+          {!list.length && <li className="muted small">No candidates yet.</li>}
+        </ul>
+      )}
+      {!open ? (
+        <button type="button" className="btn btn-quiet" onClick={() => { setOpen(true); setMsg('') }}>+ Add candidate</button>
+      ) : (
+        <div className="acct-form">
+          <input value={f.name} onChange={set('name')} placeholder="Full name as on the CV" maxLength={80} />
+          <input value={f.jobTitle} onChange={set('jobTitle')} placeholder="Job title, e.g. Accountant" maxLength={80} />
+          <input type="email" value={f.email} onChange={set('email')} placeholder="His Gmail (name@gmail.com)" autoComplete="off" />
+          <input type="password" value={f.password} onChange={set('password')} placeholder="His Gmail app password (16 letters)" autoComplete="new-password" />
+          <p className="sub">He creates it himself: turn on 2-Step Verification, then myaccount.google.com &gt; App passwords. It lets the dashboard send and read his email, so he should delete it when the service ends.</p>
+          <button type="button" className="btn btn-quiet" disabled={Boolean(stage)} onClick={() => inputRef.current?.click()}>
+            {stage === 'Uploading...' || stage === 'Compressing...' ? stage : cv ? `📎 ${cv.name} (change)` : 'Upload his CV (PDF, Word or photo)'}
+          </button>
+          <input ref={inputRef} type="file" accept={FILE_TYPES} hidden onChange={(e) => uploadCv(e.target.files?.[0])} />
+          {stage === 'Analyzing...' && <p className="file-status file-status-busy">⏳ Analyzing his CV and choosing the right companies</p>}
+          <div className="edit-actions">
+            <button type="button" className="btn btn-brass" disabled={pending || !f.name || !f.email || !f.password || !cv} onClick={save}>{pending ? (stage || 'Testing and saving...') : 'Test Gmail and save'}</button>
+            <button type="button" className="link-btn small" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {msg && <p className={/^(Saved|Copied|Follow-ups|Removed)/.test(msg) ? 'ok' : 'error'} role="status">{msg}</p>}
     </section>
   )
 }
@@ -2507,7 +2701,9 @@ function ApprovedRow({ o, lead, isAdmin, bulk }) {
         {bulk?.state === 'error' && <span className="error">{bulk.msg}</span>}
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
         {o.attachment_name && <span className="draft-attach">📎 Attached: {o.attachment_name}</span>}
-        {o.channel === 'email' && <span className="sub">Sends from {fromFor(o.file_kind)}{isAdmin && mail && !accountFor(accounts, o.file_kind) ? ' (add it in Settings > Email accounts first)' : ''}</span>}
+        {o.channel === 'email' && (o.candidate_id
+          ? <span className="sub">Sends from the candidate's own Gmail{o.sender_name ? ` (${o.sender_name})` : ''}</span>
+          : <span className="sub">Sends from {fromFor(o.file_kind)}{isAdmin && mail && !accountFor(accounts, o.file_kind) ? ' (add it in Settings > Email accounts first)' : ''}</span>)}
         {o.channel === 'email' && <button type="button" className="link-btn small" onClick={() => setShowMail(!showMail)}>{showMail ? 'Hide email' : 'View email before sending'}</button>}
       </span>
       <span className="approved-actions">
@@ -3039,7 +3235,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
       const file = attachment && live.fileKind === attachment.kind ? attachment : null
       const res = await addFoundLeads({ clientId, service, items: pickedList.map(({ tags, ...b }) => b), withDrafts, searchedNear: live.near || live.where, runId: live.runId || null, searchLabel: live.searchLabel || null, attachment: file })
       if (res?.error) { setMsg(res.error); return }
-      setMsg(`Saved ${res.added} lead${res.added === 1 ? '' : 's'}${res.drafts ? ` and ${res.drafts} draft${res.drafts === 1 ? '' : 's'} for approval` : ''}${res.dup ? `. ${res.dup} look like duplicates, check the tags` : ''}.`)
+      setMsg(`Saved ${res.added} lead${res.added === 1 ? '' : 's'}${res.drafts ? ` and ${res.drafts} draft${res.drafts === 1 ? '' : 's'} for approval` : ''}${res.dup ? `. ${res.dup} look like duplicates, check the tags` : ''}${res.gap ? `. ${res.gap} skipped: another candidate's CV went there in the last 7 days` : ''}.`)
       setPicked({})
       onSaved()
     })
@@ -3168,6 +3364,26 @@ async function analyzeUpload(a) {
 
 function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick, files = {}, kind = 'resume', onKind }) {
   const [analyzing, setAnalyzing] = useState(false)
+  // whose CV: your own resume or one of the candidates (Settings > Candidates)
+  const cands = useCandidates(!client?.is_demo)
+  const candList = cands?.candidates || []
+  const selfKey = `kst-file-${client?.id}-resume-self`
+  function pickOwner(id) {
+    setMsg('')
+    if (!id) {
+      let mine = null
+      try { mine = JSON.parse(localStorage.getItem(selfKey) || 'null') } catch { /* ignore */ }
+      onChange(mine?.url ? mine : null)
+      return
+    }
+    const c = candList.find((x) => x.id === id)
+    if (!c) return
+    if (attachment && !attachment.candidateId) { try { localStorage.setItem(selfKey, JSON.stringify(attachment)) } catch { /* ignore */ } }
+    const an = c.analysis ? { ...c.analysis, person: c.name } : null
+    const a = { kind: 'resume', name: c.cv_name || 'CV', url: c.cv_url, candidateId: c.id, candidateName: c.name, candidateEmail: c.email, analysis: an }
+    onChange(a)
+    if (!an) analyze(a)
+  }
   const [adding, setAdding] = useState('')
   const [per, setPer] = useState(PER_TYPE)
   async function analyze(a) {
@@ -3176,8 +3392,10 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       const r = await analyzeUpload(a)
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
       else {
-        onChange({ ...a, analysis: { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
-          person: r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '' } })
+        const analysis = { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
+          person: a.candidateName || r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '' }
+        onChange({ ...a, analysis })
+        if (a.candidateId) updateCandidate({ id: a.candidateId, analysis }).then(() => reloadCandidates()).catch(() => {})
       }
     } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
     setAnalyzing(false)
@@ -3279,7 +3497,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   async function remove() {
     try {
       const { createClient } = await import('@/lib/supabase/client')
-      if (attachment?.path) await createClient().storage.from('portfolios').remove([attachment.path])
+      if (attachment?.path && !attachment.candidateId) await createClient().storage.from('portfolios').remove([attachment.path])
     } catch { /* the link is dropped anyway */ }
     onChange(null)
     setMsg('Removed. Searches go back to normal leads.')
@@ -3299,14 +3517,25 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
         ))}
       </div>
       <p className="sub">The agent looks for {who} at each company it finds.</p>
-      <p className="sub">Emails go from <strong>{fromFor(kind)}</strong> ({kind === 'resume' ? 'personal' : 'company'} email).</p>
+      {kind === 'resume' && candList.length > 0 && (
+        <label className="sub" style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', maxWidth: '32rem' }}>
+          <strong>Whose CV?</strong>
+          <select value={attachment?.candidateId || ''} disabled={disabled} onChange={(e) => pickOwner(e.target.value)}>
+            <option value="">My own resume</option>
+            {candList.map((c) => <option key={c.id} value={c.id}>{c.name}{c.job_title ? ` (${c.job_title})` : ''}</option>)}
+          </select>
+        </label>
+      )}
+      <p className="sub">Emails go from <strong>{attachment?.candidateEmail || fromFor(kind)}</strong> ({attachment?.candidateId ? `${attachment.candidateName}'s own Gmail` : kind === 'resume' ? 'personal' : 'company'} email).</p>
       {attachment ? (
         <div className="file-row">
           <a className="file-name" href={attachment.url} target="_blank" rel="noreferrer">📎 {attachment.name}</a>
           <div className="file-actions">
+{!attachment.candidateId && (
             <button type="button" className="btn btn-quiet btn-sm" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
               {busy ? (stage || 'Uploading...') : 'Replace'}
             </button>
+            )}
             <button type="button" className="btn btn-danger btn-sm" disabled={disabled || busy} onClick={remove}>Remove</button>
           </div>
         </div>

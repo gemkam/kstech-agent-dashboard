@@ -126,6 +126,18 @@ async function searchUsage() {
         out.serper = Number.isFinite(left) ? { on: true, left } : { on: true, error: 'Serper did not send a balance.' }
       } catch (e) { out.serper = { on: true, error: 'Could not reach Serper.' } }
     })(),
+    (async () => {
+      const hk = process.env.HUNTER_API_KEY
+      if (!hk) { out.hunter = { on: false }; return }
+      try {
+        const { ok, status, d } = await getJson(`https://api.hunter.io/v2/account?api_key=${encodeURIComponent(hk)}`, {})
+        if (!ok) { out.hunter = { on: true, error: `Hunter answered HTTP ${status}` }; return }
+        const v = d?.data?.requests?.verifications || {}
+        const limit = Number(v.available) || null
+        const used = Number(v.used) || 0
+        out.hunter = { on: true, used, limit, left: limit ? Math.max(0, limit - used) : null }
+      } catch (e) { out.hunter = { on: true, error: 'Could not reach Hunter.' } }
+    })(),
   ])
   out.checked = new Date().toISOString()
   return out
