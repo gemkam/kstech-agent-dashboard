@@ -1354,6 +1354,7 @@ function ReportsPage({ reportData, live, clientName, leads, outreach, onFind }) 
           {error && <p className="error">{error}</p>}
         </section>
       </div>
+      <AllLeadsReport leads={leads} outreach={outreach} clientName={clientName} />
       <SearchReports leads={leads} outreach={outreach} clientName={clientName} showEmpty />
     </div>
   )
@@ -3534,6 +3535,53 @@ function ClearLeads({ clientId, service, count, label }) {
 }
 
 // One report per search: how many leads, messages sent, replies, no reply. Downloadable PDF with charts.
+// One report for every lead (not per search): what happened to each email, with full contact details
+function leadEmailResult(l, outs) {
+  const mine = (outs || []).filter((o) => o.channel === 'email')
+  const sent = mine.filter((o) => o.sent_at).sort((a, b) => (b.sent_at || '').localeCompare(a.sent_at || ''))[0]
+  if (mine.some((o) => o.status === 'replied') || ['replied', 'meeting', 'won'].includes(l.status)) return { group: 'replied', status: 'Replied', sent }
+  if (/Email bounced/i.test(l.notes || '')) return { group: 'bounced', status: 'Bounced (email not working)', sent }
+  if (sent) return { group: 'delivered', status: 'Delivered', sent }
+  if (l.do_not_contact) return { group: 'other', status: 'Do not contact' }
+  if (l.status === 'skipped' || mine.some((o) => o.status === 'rejected') && !mine.some((o) => ['draft', 'approved'].includes(o.status))) return { group: 'other', status: 'Rejected' }
+  if (mine.some((o) => o.status === 'approved')) return { group: 'pending', status: 'Approved, not sent yet' }
+  if (mine.some((o) => o.status === 'draft')) return { group: 'pending', status: 'Waiting for approval' }
+  if (!l.email) return { group: 'noemail', status: 'No email found' }
+  return { group: 'pending', status: 'Not emailed yet' }
+}
+function AllLeadsReport({ leads, outreach, clientName }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const byLead = {}
+  for (const o of outreach) (byLead[o.lead_id] ||= []).push(o)
+  const results = leads.map((l) => ({ l, r: leadEmailResult(l, byLead[l.id]) }))
+  const count = (g) => results.filter((x) => x.r.group === g).length
+  const waOf = (l) => { const d = String(l.whatsapp || l.phone || '').split(/[;,/]/)[0].replace(/\D/g, '').replace(/^00/, ''); const n = d.length === 8 ? '968' + d : d; return /^968[79]\d{7}$/.test(n) ? '+' + n : '' }
+  async function pdf() {
+    setBusy(true); setError('')
+    try {
+      const { downloadAllLeads } = await import('@/lib/searchReport')
+      const order = { replied: 0, delivered: 1, bounced: 2, pending: 3, noemail: 4, other: 5 }
+      const rows = [...results].sort((a, b) => order[a.r.group] - order[b.r.group]).map(({ l, r }) => ({
+        name: l.business_name, group: r.group, status: r.status, sent: r.sent ? fmtDate(r.sent.sent_at) : '',
+        area: l.area, phone: l.phone, whatsapp: waOf(l), email: l.email,
+        map: l.google_maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.business_name} ${l.area || 'Muscat Oman'}`)}`,
+      }))
+      await downloadAllLeads({ rows, clientName, label: `${leads.length} leads` })
+    } catch { setError('Could not create the PDF. Try again.') }
+    setBusy(false)
+  }
+  return (
+    <section className="panel report-card" aria-label="All leads report">
+      <span className="report-kicker">All leads</span>
+      <h2>{leads.length} leads</h2>
+      <p className="muted small">Every lead in one report: {count('delivered')} delivered, {count('replied')} replied, {count('bounced')} bounced, {count('pending')} not sent yet, {count('noemail')} with no email. With address, phone, WhatsApp, email and a map link.</p>
+      <button className="btn btn-quiet" disabled={busy || !leads.length} onClick={pdf}>{busy ? 'Creating PDF...' : 'Download all leads (PDF)'}</button>
+      {error && <p className="error">{error}</p>}
+    </section>
+  )
+}
+
 function SearchReports({ leads, outreach, clientName, showEmpty = false }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')

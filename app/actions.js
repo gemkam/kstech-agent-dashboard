@@ -830,7 +830,7 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   const place = 'Al Khuwair, Muscat, Oman'
   // the AI sometimes takes a slogan ("IT that runs.") as the company name: then use the name from the file name
   const fromFile = noDash(String(file.fileName || '').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_]+/g, ' ')
-    .replace(/\b(company profile|company portfolio|profile|portfolio|brochure|final|v\d+)\b/gi, ' ').replace(/\s+/g, ' ').trim())
+    .replace(/\b(company profile|company portfolio|profile|portfolio|brochure|final|v\d+)\b/gi, ' ').replace(/\(\s*\d+\s*\)|\bcopy\b/gi, ' ').replace(/\s+/g, ' ').trim())
   const looksCo = (t) => /\b(LLC|L\.L\.C|SAOC|SAOG|SPC|Co\.?|Company|Trading|Est\.?|Establishment|Group|Enterprises|Tech|Technologies|Solutions|Services)\b/i.test(t)
   const coName = (who && looksCo(who) && !/\.$/.test(who)) ? who : (fromFile && looksCo(fromFile) ? fromFile : who.replace(/\.$/, ''))
   const bye = coName ? `Best regards,\n${coName}\n${place}` : `Best regards\n${place}`
