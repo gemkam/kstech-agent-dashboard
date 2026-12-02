@@ -724,7 +724,7 @@ function cleanAttachment(a) {
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
     phone: clean(an.phone, 30), location: clean(an.location, 80),
-    services: (Array.isArray(an.services) ? an.services : []).map((x) => clean(x, 40)).filter(Boolean).slice(0, 8),
+    services: (Array.isArray(an.services) ? an.services : []).map((x) => clean(x, 80)).filter(Boolean).slice(0, 8),
     // keep only clean points: no title lines with "|", no broken half sentences
     highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean)
       .filter((h) => !h.includes('|') && /^[A-Z0-9]/.test(h) && !/^[\w-]{1,12}\.\s/.test(h)).slice(0, 4),
