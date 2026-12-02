@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets, omanPhoneOk } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
+import { isResumeMsg } from '@/lib/msgKind'
 import {
   listCandidates,
   addCandidate,
@@ -2020,10 +2021,6 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
   )
 }
 
-// Resume emails (job applications) vs company emails (portfolio, offers, normal leads)
-function isResumeMsg(o) {
-  return o.file_kind === 'resume' || (!o.file_kind && /please find my cv|my full cv|apply for any suitable position|application to /i.test(`${o.subject || ''} ${o.message_draft || ''}`))
-}
 
 function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, files = {}, onRewritten, tab, onTab, tabCounts = {}, tabApproved = {} }) {
   // re-read connected Gmail accounts each time Approvals opens, so Send now shows right after connecting
