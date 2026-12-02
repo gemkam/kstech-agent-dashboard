@@ -1049,3 +1049,10 @@ h2 { font-size: 1.15rem; }
 
 .own-type { margin-top: 0.4rem; gap: 0.4rem; }
 .own-type input { flex: 1; min-width: 0; }
+
+/* phone: company picker with Sign out on its right */
+.mobile-company-row { align-items: center; gap: 0.5rem; }
+.mobile-company-row .client-switch { flex: 1; min-width: 0; }
+.mobile-company-row .client-switch select { width: 100%; }
+.mobile-company-row form { flex: none; }
+.btn-signout { white-space: nowrap; }

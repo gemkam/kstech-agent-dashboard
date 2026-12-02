@@ -1218,7 +1218,12 @@ export default function Dashboard({
         </header>
 
         <main className="content">
-          <div className="mobile-only mobile-company">{companyPicker}</div>
+          <div className="mobile-only mobile-company mobile-company-row">
+            {companyPicker}
+            <form action={signOut}>
+              <button className="btn btn-ghost btn-signout" type="submit" title={userEmail}>Sign out</button>
+            </form>
+          </div>
           {serviceTabs}
 
           {tab === 'home' && (
