@@ -1056,3 +1056,10 @@ h2 { font-size: 1.15rem; }
 .mobile-company-row .client-switch select { width: 100%; }
 .mobile-company-row form { flex: none; }
 .btn-signout { white-space: nowrap; }
+
+/* Portfolio file row: Replace / Remove as real buttons */
+.btn-sm { padding: 0.45rem 1rem; font-size: 0.85rem; min-height: 36px; }
+.file-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.65rem 0.75rem; border: 1px solid var(--hair-2); border-radius: 12px; margin: 0.4rem 0; }
+.file-name { font-weight: 600; word-break: break-all; flex: 1 1 180px; }
+.file-actions { display: flex; gap: 0.5rem; }
+@media (max-width: 520px) { .file-actions { width: 100%; } .file-actions .btn { flex: 1; } }

@@ -3160,11 +3160,15 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       <p className="sub">The agent looks for {who} at each company it finds.</p>
       <p className="sub">Emails go from <strong>{fromFor(kind)}</strong> ({kind === 'resume' ? 'personal' : 'company'} email).</p>
       {attachment ? (
-        <p className="sub">
-          File: <a href={attachment.url} target="_blank" rel="noreferrer">{attachment.name}</a>{' '}
-          <button type="button" className="link-btn small" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>Replace</button>{' '}
-          <button type="button" className="link-btn small" disabled={disabled || busy} onClick={remove}>Remove</button>
-        </p>
+        <div className="file-row">
+          <a className="file-name" href={attachment.url} target="_blank" rel="noreferrer">📎 {attachment.name}</a>
+          <div className="file-actions">
+            <button type="button" className="btn btn-quiet btn-sm" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
+              {busy ? 'Uploading...' : 'Replace'}
+            </button>
+            <button type="button" className="btn btn-danger btn-sm" disabled={disabled || busy} onClick={remove}>Remove</button>
+          </div>
+        </div>
       ) : (
         <button type="button" className="btn btn-quiet" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
           {busy ? 'Uploading...' : `Upload ${kind === 'resume' ? 'resume' : 'company profile'} (PDF, Word or photo)`}
