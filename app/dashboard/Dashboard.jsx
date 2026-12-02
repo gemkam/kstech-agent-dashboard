@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { emailMatch } from '@/lib/emailMatch'
-import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets } from '@/lib/liveSearch'
+import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets, omanPhoneOk } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
 import {
   getSeen,
@@ -1254,6 +1254,7 @@ export default function Dashboard({
 
           {tab === 'approvals' && approvalsPanel}
 
+          {tab === 'leads' && !isDemo && <VisitLists leads={allLeads} outreach={allOutreach} clientName={client.name} onOpen={setOpenId} />}
           {tab === 'leads' && leadsPanel}
 
           {tab === 'reports' && (
@@ -3601,6 +3602,72 @@ function SendFollowupButton({ f }) {
         </span>
       )}
     </span>
+  )
+}
+
+// Two lists for field visits: emails delivered (follow up in person) and Oman businesses we could not email
+function VisitLists({ leads, outreach, clientName, onOpen }) {
+  const [tab, setTab] = useState('sent')
+  const [busy, setBusy] = useState(false)
+  const bounced = (l) => /Email bounced/i.test(l.notes || '')
+  const byLead = {}
+  for (const o of outreach) (byLead[o.lead_id] ||= []).push(o)
+  const mapOf = (l) => l.google_maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.business_name} ${l.area || 'Muscat Oman'}`)}`
+  const waOf = (l) => { const d = String(l.whatsapp || l.phone || '').split(/[;,/]/)[0].replace(/\D/g, '').replace(/^00/, ''); const n = d.length === 8 ? '968' + d : d; return /^968[79]\d{7}$/.test(n) ? '+' + n : '' }
+  const sentOf = (l) => (byLead[l.id] || []).filter((o) => o.channel === 'email' && o.sent_at).sort((a, b) => (b.sent_at || '').localeCompare(a.sent_at || ''))[0]
+  const open = (l) => !l.do_not_contact && !['skipped', 'lost'].includes(l.status) && omanPhoneOk(l.phone) && omanPhoneOk(l.whatsapp)
+  const delivered = leads.filter((l) => open(l) && sentOf(l) && !bounced(l))
+  const toVisit = leads.filter((l) => open(l) && !delivered.includes(l) && (bounced(l) || !l.email))
+  const list = tab === 'sent' ? delivered : toVisit
+  const statusOf = (l) => {
+    if (tab === 'sent') { const o = sentOf(l); return `${o.status === 'replied' ? 'Replied' : 'Email delivered'} ${fmtDate(o.sent_at)}` }
+    return bounced(l) ? 'Email bounced, get the right email' : 'No email, give profile by hand'
+  }
+  async function pdf() {
+    setBusy(true)
+    try {
+      const { downloadVisitList } = await import('@/lib/searchReport')
+      await downloadVisitList({
+        title: tab === 'sent' ? 'Emails delivered: visit and follow up' : 'To visit: no working email',
+        sub: tab === 'sent' ? `${delivered.length} businesses received our email and company profile` : `${toVisit.length} businesses in Oman to visit with the printed company profile`,
+        clientName,
+        rows: list.map((l) => ({ name: l.business_name, area: l.area, phone: l.phone, whatsapp: waOf(l), email: l.email, website: l.website, map: mapOf(l), status: statusOf(l) })),
+      })
+    } finally { setBusy(false) }
+  }
+  return (
+    <section className="panel" aria-label="Visit lists">
+      <div className="panel-head">
+        <h2>Visit lists</h2>
+        <button type="button" className="btn btn-quiet" disabled={busy || !list.length} onClick={pdf}>{busy ? 'Creating PDF...' : 'Download PDF'}</button>
+      </div>
+      <div className="ap-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'sent'} className={tab === 'sent' ? 'ap-tab ap-tab-on' : 'ap-tab'} onClick={() => setTab('sent')}>
+          Emails delivered <span className="count">{delivered.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'visit'} className={tab === 'visit' ? 'ap-tab ap-tab-on' : 'ap-tab'} onClick={() => setTab('visit')}>
+          To visit (no email) <span className="count">{toVisit.length}</span>
+        </button>
+      </div>
+      <p className="sub">{tab === 'sent' ? 'Sent successfully (bounced ones are left out). Visit them with the printed profile to follow up.' : 'In Oman, but the email bounced or none was found. Visit to get the right email or hand over the profile.'}</p>
+      {list.length === 0 ? <p className="empty">Nothing here yet.</p> : (
+        <ul className="visit-list">
+          {list.map((l) => (
+            <li key={l.id} className="visit-row">
+              <button type="button" className="link-btn visit-name" onClick={() => onOpen(l.id)}>{l.business_name}</button>
+              <span className="sub">{statusOf(l)}</span>
+              {l.area && <span className="sub">📍 {l.area}</span>}
+              <span className="visit-links">
+                {l.phone && <a href={`tel:${String(l.phone).split(/[;,/]/)[0].replace(/[^\d+]/g, '')}`}>📞 {l.phone}</a>}
+                {waOf(l) && <a href={`https://wa.me/${waOf(l).slice(1)}`} target="_blank" rel="noreferrer">WhatsApp</a>}
+                {l.email && <a href={`mailto:${l.email}`}>✉️ {l.email}</a>}
+                <a href={mapOf(l)} target="_blank" rel="noreferrer">Map</a>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
