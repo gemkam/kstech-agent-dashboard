@@ -760,6 +760,29 @@ const pickFor = (key, list) => list[[...String(key || '')].reduce((a, c) => (a *
 // points from the file as easy sentences, not a bullet list
 const asSentences = (list) => list.slice(0, 3).map((h) => { const t = noDash(h).replace(/[.;:,]+$/, ''); return t ? t[0].toUpperCase() + t.slice(1) + '.' : '' }).filter(Boolean).join(' ')
 
+// Software named after the lead's own field: [match, English, Arabic (list form, fits after a colon)]
+const SOFTWARE_FOR = [
+  [/universit/i, 'a university ERP, student portal and admissions CRM', 'نظام لإدارة الجامعة وبوابة للطلاب ونظام لإدارة القبول والتسجيل'],
+  [/college|institute|academy|training|language cent/i, 'a college management system, student portal and course CRM', 'نظام لإدارة الكلية وبوابة للطلاب ونظام لإدارة التسجيل في الدورات'],
+  [/school|nursery|kindergarten/i, 'a school management system with fees, attendance and a parent portal', 'نظام لإدارة المدرسة يشمل الرسوم والحضور وبوابة لأولياء الأمور'],
+  [/dental|dentist/i, 'a dental clinic ERP, patient CRM and online booking', 'نظام لإدارة عيادة الأسنان ونظام لإدارة المرضى والحجز الإلكتروني'],
+  [/clinic|medical|hospital|health|pharmac|physio|polyclinic/i, 'a clinic ERP, patient CRM and online booking', 'نظام لإدارة العيادة ونظام لإدارة المرضى والحجز الإلكتروني'],
+  [/restaurant|cafe|coffee|bakery|bakeries|food|kitchen|sweets|catering/i, 'a table booking system, POS and restaurant ERP', 'نظام لحجز الطاولات ونظام نقاط البيع ونظام لإدارة المطعم'],
+  [/hotel|guest house|resort|suites/i, 'a hotel booking system, guest CRM and hotel ERP', 'نظام لحجز الغرف ونظام لإدارة النزلاء ونظام لإدارة الفندق'],
+  [/contract|construct|engineering|building/i, 'a contracting ERP with project, site and subcontractor management', 'نظام لإدارة المقاولات يشمل المشاريع والمواقع ومقاولي الباطن'],
+  [/logistic|cargo|courier|shipping|transport|freight/i, 'a logistics ERP with fleet tracking and delivery management', 'نظام لإدارة الخدمات اللوجستية يشمل تتبع الأسطول وإدارة التوصيل'],
+  [/manpower|recruit/i, 'a recruitment CRM and an HR and payroll ERP', 'نظام لإدارة التوظيف ونظام للموارد البشرية والرواتب'],
+  [/travel|tour/i, 'a booking system and travel CRM', 'نظام للحجوزات ونظام لإدارة علاقات العملاء'],
+  [/real estate|propert/i, 'a property management system and sales CRM', 'نظام لإدارة العقارات ونظام لإدارة المبيعات'],
+  [/rent a car|car |cars|garage|motor|auto|tyre|car wash/i, 'a workshop or rental management system with customer CRM', 'نظام لإدارة الورشة أو التأجير ونظام لإدارة العملاء'],
+  [/supermarket|grocery|hypermarket|mart\b|market|store|shop|trading|furnitur|furnish/i, 'POS, stock control and a trading ERP', 'نظام نقاط البيع وإدارة المخزون ونظام لإدارة الأعمال التجارية'],
+]
+function softwareFor(name, type) {
+  // the company's own name decides first ("Middle East College" is a college), then the searched type
+  const hit = SOFTWARE_FOR.find(([re]) => re.test(name || '')) || SOFTWARE_FOR.find(([re]) => re.test(type || ''))
+  return hit ? { en: hit[1], ar: hit[2] } : { en: 'an ERP and CRM built around how your business works', ar: 'أنظمة تخطيط موارد المؤسسات (ERP) وإدارة علاقات العملاء (CRM) المصممة وفق طريقة عملكم' }
+}
+
 const HAS_ARABIC = /[\u0600-\u06FF]/
 
 function fileMessage({ file, name: rawName, contact, type, why, attached = true }) {
@@ -821,7 +844,8 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   // the services ticked on Find, e.g. "IT support and AMC, networking and Wi-Fi, CCTV and security"
   const svcList = (file.services || []).map((x, i) => (i === 0 ? x : lowFirst(x)))
   const svc = svcList.join(', ')
-  const p1 = `Good day! ${us ? us + ' ' : ''}${svc ? `We offer ${lowFirst(svc)}. ` : ''}${main}`
+  const sw = softwareFor(`${rawName || ''}`, type)
+  const p1 = `Good day! ${us ? us + ' ' : ''}${svc ? `We offer ${lowFirst(svc)}. ` : ''}For ${shortCo}, we also build ${sw.en}. ${main}`
   const p2 = attached
     ? 'Kindly find our company profile attached. We would be happy to visit you for a short meeting at a time that suits you.'
     : `Kindly find our company profile here:\n${file.url}\nWe would be happy to visit you for a short meeting at a time that suits you.`
@@ -830,7 +854,7 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   const arabic = HAS_ARABIC.test(String(rawName || ''))
   const arDear = contact === 'General manager' ? 'السيد المدير العام المحترم،' : contact === 'Administrator' ? 'السيد المسؤول الإداري المحترم،' : 'السادة الكرام،'
   const arBody = [arDear, 'تحية طيبة وبعد،',
-    'نحن شركة KS TECH LLC، ومقرنا في الخوير، مسقط، سلطنة عُمان. نصمم جميع خدماتنا وفق احتياجات مؤسستكم وميزانيتها، وبأسعار تنافسية مع عرض سعر واضح قبل بدء أي عمل. ويتواصل معكم فريقنا المحلي بسرعة عبر الهاتف وواتساب، ويزوركم في موقعكم عند الحاجة.',
+    `نحن شركة KS TECH LLC، ومقرنا في الخوير، مسقط، سلطنة عُمان. ومن الحلول التي نقدمها لمؤسستكم: ${sw.ar}. نصمم جميع خدماتنا وفق احتياجات مؤسستكم وميزانيتها، وبأسعار تنافسية مع عرض سعر واضح قبل بدء أي عمل. ويتواصل معكم فريقنا المحلي بسرعة عبر الهاتف وواتساب، ويزوركم في موقعكم عند الحاجة.`,
     attached ? 'تجدون مرفقًا الملف التعريفي لشركتنا، ويسعدنا زيارتكم لاجتماع قصير في الوقت الذي يناسبكم.' : `تجدون الملف التعريفي لشركتنا على الرابط التالي، ويسعدنا زيارتكم لاجتماع قصير في الوقت الذي يناسبكم:\n${file.url}`,
     'مع خالص التحية والتقدير،\nKS TECH LLC\nالخوير، مسقط، سلطنة عُمان'].join('\n\n')
   const enBody = [`${dear},`, p1, p2, bye].join('\n\n')
