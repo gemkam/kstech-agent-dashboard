@@ -1151,7 +1151,8 @@ export default function Dashboard({
             <div className="grid">
               <div className="side">
                 {activityPanel}
-                {isAdmin && !isDemo && <EmailAccounts />}
+                {isAdmin && !isDemo && <SearchCredits />}
+              {isAdmin && !isDemo && <EmailAccounts />}
               {mailboxPanel}
                 {followupsPanel}
               </div>
@@ -2331,6 +2332,54 @@ function useMailReady(isAdmin) {
     return () => { mailListeners.delete(setR) }
   }, [isAdmin])
   return r
+}
+
+// Settings: how many search credits are left (live from Tavily and Serper)
+function SearchCredits() {
+  const [d, setD] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const load = async () => {
+    setBusy(true); setErr('')
+    try {
+      const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'usage' }), cache: 'no-store' })
+      const j = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`)
+      setD(j)
+    } catch (e) { setErr(String(e.message || e)) } finally { setBusy(false) }
+  }
+  useEffect(() => { load() }, [])
+  const n = (x) => (x == null ? '?' : Number(x).toLocaleString('en'))
+  const row = (title, r, extra, link) => (
+    <div className="settings-row" style={{ justifyContent: 'space-between', borderTop: '1px solid var(--line, rgba(128,128,128,0.2))', paddingTop: '0.6rem' }}>
+      <div>
+        <strong>{title}</strong>
+        <div className="sub">{extra}</div>
+      </div>
+      <div style={{ textAlign: 'right' }}>
+        {!r ? <span className="muted small">Checking...</span>
+          : !r.on ? <span className="muted small">Not switched on</span>
+          : r.error ? <span className="muted small">{r.error} <a href={link} target="_blank" rel="noreferrer">Open site</a></span>
+          : <>
+              <strong style={{ fontSize: '1.4rem', color: r.limit && r.left / r.limit < 0.15 ? '#f05a5a' : undefined }}>{n(r.left)}</strong>
+              <div className="sub">{r.limit ? `left of ${n(r.limit)} this month` : 'credits left'}</div>
+            </>}
+      </div>
+    </div>
+  )
+  return (
+    <section className="panel">
+      <h2>Search credits</h2>
+      <p className="muted small">Live from each provider. Map and Yellow Pages searches are free and not counted here.</p>
+      {row('Tavily (email finder)', d?.tavily, '1 credit per email look up. Free plan refills monthly.', 'https://app.tavily.com')}
+      {row('Serper (Google)', d?.serper, 'Google Maps search uses 3 credits. Web search uses 1. Free credits do not refill.', 'https://serper.dev/dashboard')}
+      {err && <p className="error">{err}</p>}
+      <div className="settings-row">
+        <button type="button" className="btn btn-ghost" onClick={load} disabled={busy}>{busy ? 'Checking...' : 'Refresh'}</button>
+        {d?.checked && <span className="sub">Checked {new Date(d.checked).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>}
+      </div>
+    </section>
+  )
 }
 
 // Settings: connect more than one mailbox to send from (email + app password)

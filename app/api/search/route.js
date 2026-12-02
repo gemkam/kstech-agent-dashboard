@@ -48,6 +48,10 @@ export async function POST(request) {
     if (body.action === 'sources') {
       return NextResponse.json({ google: Boolean(process.env.SERPER_API_KEY), tavily: Boolean(process.env.TAVILY_API_KEY), tomtom: Boolean(process.env.TOMTOM_API_KEY), yellowpages: true })
     }
+    // Search credits left (Settings > Search credits). Only numbers are sent back, never keys.
+    if (body.action === 'usage') {
+      return NextResponse.json(await searchUsage())
+    }
     // Yellow Pages Oman search (free, no key). Read-only: one public results page per call.
     if (body.action === 'yp') {
       const q = String(body.q || '').replace(/[^\w\s&'\-\u0600-\u06FF]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -85,4 +89,44 @@ export async function POST(request) {
   } catch (e) {
     return NextResponse.json({ error: String(e?.message || e).slice(0, 200) }, { status: 502 })
   }
+}
+
+async function getJson(url, headers) {
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), 12000)
+  try {
+    const res = await fetch(url, { headers, cache: 'no-store', signal: ctrl.signal })
+    const d = await res.json().catch(() => ({}))
+    return { ok: res.ok, status: res.status, d }
+  } finally { clearTimeout(t) }
+}
+
+async function searchUsage() {
+  const out = {}
+  const tav = process.env.TAVILY_API_KEY
+  const ser = process.env.SERPER_API_KEY
+  await Promise.all([
+    (async () => {
+      if (!tav) { out.tavily = { on: false }; return }
+      try {
+        const { ok, status, d } = await getJson('https://api.tavily.com/usage', { Authorization: `Bearer ${tav}` })
+        if (!ok) { out.tavily = { on: true, error: `Tavily answered HTTP ${status}` }; return }
+        const a = d.account || {}, k = d.key || {}
+        const limit = Number(a.plan_limit ?? k.limit) || null
+        const used = Number(a.plan_usage ?? k.usage) || 0
+        out.tavily = { on: true, plan: a.current_plan || null, used, limit, left: limit ? Math.max(0, limit - used) : null }
+      } catch (e) { out.tavily = { on: true, error: 'Could not reach Tavily.' } }
+    })(),
+    (async () => {
+      if (!ser) { out.serper = { on: false }; return }
+      try {
+        const { ok, status, d } = await getJson('https://google.serper.dev/account', { 'X-API-KEY': ser })
+        if (!ok) { out.serper = { on: true, error: `Serper answered HTTP ${status}` }; return }
+        const left = Number(d.balance ?? d.credits ?? d.remaining)
+        out.serper = Number.isFinite(left) ? { on: true, left } : { on: true, error: 'Serper did not send a balance.' }
+      } catch (e) { out.serper = { on: true, error: 'Could not reach Serper.' } }
+    })(),
+  ])
+  out.checked = new Date().toISOString()
+  return out
 }
