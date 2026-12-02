@@ -834,7 +834,8 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     'مع خالص التحية والتقدير،\nKS TECH LLC\nالخوير، مسقط، سلطنة عُمان'].join('\n\n')
   const enBody = [`${dear},`, p1, p2, bye].join('\n\n')
   return {
-    subject: (arabic ? `${coName || 'KS TECH LLC'}: خدمات تقنية المعلومات | IT services for ${name}` : `${coName ? `${coName} for ` : 'Company profile for '}${name}${svc ? `: ${noDash(svc)}` : file.niche ? `: ${noDash(file.niche)}` : ''}`).slice(0, 190),
+    // short subject on purpose: long subjects look like spam
+    subject: (arabic ? `خدمات تقنية المعلومات | IT services for ${name}` : `IT services for ${name} | ${coName || 'KS TECH LLC'}`).slice(0, 90),
     body: arabic ? `${arBody}\n\n* * *\n\n${enBody}` : enBody,
     short: `Good day! ${us ? us + ' ' : ''}Whatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${coName ? `\n\n${coName}` : ''}`,
   }
