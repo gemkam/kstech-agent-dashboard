@@ -266,7 +266,7 @@ export async function sendFollowup({ id, message }) {
   const name = o.file_kind === 'resume' ? (o.sender_name || acc.display_name) : (acc.display_name || o.sender_name)
   try {
     const t = await makeTransport({ host: acc.host, port: acc.port, user: acc.email, pass: acc.pass })
-    await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject, text })
+    await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject, text, html: textToHtml(text) })
   } catch (e) {
     return { error: `${acc.email} did not send it: ${String(e?.message || e).slice(0, 160)}` }
   }
@@ -283,6 +283,18 @@ export async function sendFollowup({ id, message }) {
   await supabase.from('agent_events').insert({ client_id: f.client_id, kind: 'send', message: `Follow-up sent to ${o.leads?.business_name || 'lead'} (${now.slice(0, 10)})` })
   revalidatePath('/dashboard')
   return { ok: true }
+}
+
+// Email HTML: Arabic paragraphs right to left and right aligned, English paragraphs left to right
+function textToHtml(text) {
+  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const paras = String(text || '').split(/\n{2,}/).map((p) => {
+    const rtl = /^[^A-Za-z؀-ۿ]*[؀-ۿ]/.test(p)
+    const style = rtl ? 'direction:rtl;text-align:right;' : 'direction:ltr;text-align:left;'
+    const body = esc(p).replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>')
+    return p.trim() === '* * *' ? '<hr style="border:0;border-top:1px solid #ddd;margin:18px 0">' : `<p dir="${rtl ? 'rtl' : 'ltr'}" style="${style}margin:0 0 14px">${body}</p>`
+  })
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#222">${paras.join('')}</div>`
 }
 
 async function isAdminUser(supabase) {
@@ -392,7 +404,7 @@ export async function sendEmailNow({ id, accountId }) {
   const name = o.file_kind === 'resume' ? (o.sender_name || acc.display_name) : (acc.display_name || o.sender_name)
   try {
     const t = await makeTransport({ host: acc.host, port: acc.port, user: acc.email, pass: acc.pass })
-    await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject: o.subject || '', text: o.message_draft || '', attachments })
+    await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject: o.subject || '', text: o.message_draft || '', html: textToHtml(o.message_draft || ''), attachments })
   } catch (e) {
     return { error: `${acc.email} did not send it: ${String(e?.message || e).slice(0, 160)}` }
   }

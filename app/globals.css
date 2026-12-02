@@ -1078,3 +1078,8 @@ h2 { font-size: 1.15rem; }
 }
 /* ready to send list sits on top of the drafts */
 .ready-top { margin-bottom: 1rem; padding: 0.8rem; border: 1.5px solid var(--gold); border-radius: 14px; background: var(--gold-soft); }
+
+/* Arabic lines read right to left and sit on the right; English lines stay on the left */
+.draft-body, .msg-text, .mail-text, .mail-preview .draft-body, .fu-box textarea, .draft textarea {
+  unicode-bidi: plaintext; text-align: start;
+}
