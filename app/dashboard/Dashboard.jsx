@@ -3833,6 +3833,14 @@ function leadEmailResult(l, outs) {
   if (!l.email) return { group: 'noemail', status: 'No email found' }
   return { group: 'pending', status: 'Not emailed yet' }
 }
+// What was sent to a lead: Resume (job application) or Portfolio (company email), both if both
+function sentKind(outs) {
+  const list = (outs || []).filter((o) => o.status !== 'rejected')
+  const k = []
+  if (list.some((o) => isResumeMsg(o))) k.push('Resume')
+  if (list.some((o) => !isResumeMsg(o))) k.push('Portfolio')
+  return k.join(', ')
+}
 function AllLeadsReport({ leads, outreach, clientName }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -3847,7 +3855,7 @@ function AllLeadsReport({ leads, outreach, clientName }) {
       const { downloadAllLeads } = await import('@/lib/searchReport')
       const order = { replied: 0, delivered: 1, bounced: 2, pending: 3, noemail: 4, other: 5 }
       const rows = [...results].sort((a, b) => order[a.r.group] - order[b.r.group]).map(({ l, r }) => ({
-        name: l.business_name, group: r.group, status: r.status, sent: r.sent ? fmtDate(r.sent.sent_at) : '',
+        name: l.business_name, group: r.group, status: r.status, sent: r.sent ? fmtDate(r.sent.sent_at) : '', kind: sentKind(byLead[l.id]),
         area: l.area, phone: l.phone, whatsapp: waOf(l), email: l.email,
         map: l.google_maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.business_name} ${l.area || 'Muscat Oman'}`)}`,
       }))
@@ -3900,7 +3908,7 @@ function SearchReports({ leads, outreach, clientName, showEmpty = false }) {
     setError('')
     try {
       const { downloadSearchReport } = await import('@/lib/searchReport')
-      await downloadSearchReport({ clientName, label: gr.label, leads: gr.leads, outreach })
+      await downloadSearchReport({ clientName, label: gr.label, leads: gr.leads, outreach, kindOf: (list) => sentKind(list) })
     } catch { setError('Could not create the PDF. Try again.') }
     setBusy('')
   }
