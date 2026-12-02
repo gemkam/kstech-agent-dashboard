@@ -1088,3 +1088,10 @@ h2 { font-size: 1.15rem; }
 .visit-row { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.7rem 0.8rem; border: 1px solid var(--hair-2); border-radius: 12px; }
 .visit-name { font-weight: 700; text-align: left; }
 .visit-links { display: flex; flex-wrap: wrap; gap: 0.4rem 0.9rem; font-size: 0.9rem; }
+
+/* Upload status: Compressing / Uploading / Analyzing / Analyzed */
+.file-status { margin: .35rem 0 0; font-size: .9rem; color: var(--muted, #8a8f98); }
+.file-status-busy { color: var(--gold-bright, #d4a64a); animation: file-pulse 1.4s ease-in-out infinite; }
+.file-status-done { color: #3fae6a; font-weight: 600; }
+@keyframes file-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .55 } }
+@media (prefers-reduced-motion: reduce) { .file-status-busy { animation: none; } }

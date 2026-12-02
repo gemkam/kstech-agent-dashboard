@@ -3053,7 +3053,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
 // Admin: upload a resume or a company portfolio. The search then finds the right person for it:
 // resume -> HR, then general manager / administrator. Portfolio -> general manager / administrator, never HR.
 const FILE_TYPES = '.pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp'
-const MAX_FILE_MB = 10
+const MAX_FILE_MB = 10 // bigger files are compressed in the browser before upload
 
 // Reasons go inside the search text, so keep them free of the characters the search reads
 const cleanWhy = (w) => String(w || '').replace(/[;=+]/g, ',').replace(/\d+\s*(km|kilo)/gi, '').replace(/\s+/g, ' ').trim().slice(0, 100)
@@ -3129,16 +3129,32 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   }
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [stage, setStage] = useState('') // Compressing... / Uploading...
+  const [compressNote, setCompressNote] = useState('')
   const inputRef = useRef(null)
   function pickKind(k) { setMsg(''); onKind?.(k) }
 
   async function upload(file) {
     setMsg('')
     if (!file) return
-    if (file.size > MAX_FILE_MB * 1024 * 1024) { setMsg(`The file is bigger than ${MAX_FILE_MB} MB. Please use a smaller one.`); return }
     if (!/\.(pdf|docx?|jpe?g|png|webp)$/i.test(file.name)) { setMsg('Use a PDF, Word (DOC or DOCX) or photo (JPG, PNG) file.'); return }
     setBusy(true)
     try {
+      // over the limit: compress it here first, then upload the smaller copy
+      if (file.size > MAX_FILE_MB * 1024 * 1024) {
+        const { shrinkToFit, sizeMb } = await import('@/lib/compressFile')
+        const before = file.size
+        setStage('Compressing...')
+        try {
+          file = await shrinkToFit(file, MAX_FILE_MB, (t) => setStage(t))
+        } catch (e) {
+          setStage(''); setMsg(String(e?.message || 'Could not compress this file.')); setBusy(false)
+          if (inputRef.current) inputRef.current.value = ''
+          return
+        }
+        setCompressNote(`Compressed from ${sizeMb(before)} MB to ${sizeMb(file.size)} MB`)
+      } else setCompressNote('')
+      setStage('Uploading...')
       const { createClient } = await import('@/lib/supabase/client')
       const supabase = createClient()
       const safe = file.name.replace(/[^\w.\-]+/g, '_').slice(-80)
@@ -3148,13 +3164,14 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       const { data } = supabase.storage.from('portfolios').getPublicUrl(path)
       const a = { kind, name: file.name, url: data.publicUrl, path }
       onChange(a)
-      setBusy(false)
+      setBusy(false); setStage('')
+      if (inputRef.current) inputRef.current.value = ''
       await analyze(a)
       return
     } catch (e) {
       setMsg(/bucket/i.test(String(e?.message)) ? 'File storage is not set up yet. Run the portfolios SQL in Supabase once, then try again.' : `Upload failed: ${String(e?.message || 'try again').slice(0, 120)}`)
     }
-    setBusy(false)
+    setBusy(false); setStage('')
     if (inputRef.current) inputRef.current.value = ''
   }
 
@@ -3187,18 +3204,21 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           <a className="file-name" href={attachment.url} target="_blank" rel="noreferrer">📎 {attachment.name}</a>
           <div className="file-actions">
             <button type="button" className="btn btn-quiet btn-sm" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
-              {busy ? 'Uploading...' : 'Replace'}
+              {busy ? (stage || 'Uploading...') : 'Replace'}
             </button>
             <button type="button" className="btn btn-danger btn-sm" disabled={disabled || busy} onClick={remove}>Remove</button>
           </div>
         </div>
       ) : (
         <button type="button" className="btn btn-quiet" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
-          {busy ? 'Uploading...' : `Upload ${kind === 'resume' ? 'resume' : 'company profile'} (PDF, Word or photo)`}
+          {busy ? (stage || 'Uploading...') : `Upload ${kind === 'resume' ? 'resume' : 'company profile'} (PDF, Word or photo)`}
         </button>
       )}
       <input ref={inputRef} type="file" accept={FILE_TYPES} hidden onChange={(e) => upload(e.target.files?.[0])} />
-      {attachment && analyzing && <p className="empty">Reading your {attachment.kind === 'resume' ? 'resume' : 'portfolio'} and choosing the right companies...</p>}
+      {busy && stage && <p className="file-status file-status-busy">⏳ {stage}</p>}
+      {!busy && compressNote && <p className="file-status">✓ {compressNote}</p>}
+      {attachment && analyzing && <p className="file-status file-status-busy">⏳ Analyzing... reading your {attachment.kind === 'resume' ? 'resume' : 'portfolio'} and choosing the right companies</p>}
+      {attachment && !analyzing && an && !an.error && <p className="file-status file-status-done">✓ Analyzed</p>}
       {attachment && !analyzing && !an && (
         <button type="button" className="btn btn-quiet" disabled={disabled} onClick={() => analyze(attachment)}>
           Analyze my {attachment.kind === 'resume' ? 'resume' : 'portfolio'}
