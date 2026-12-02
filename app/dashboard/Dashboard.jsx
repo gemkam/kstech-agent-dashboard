@@ -2017,6 +2017,8 @@ function isResumeMsg(o) {
 }
 
 function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, files = {}, onRewritten, tab, onTab, tabCounts = {}, tabApproved = {} }) {
+  // re-read connected Gmail accounts each time Approvals opens, so Send now shows right after connecting
+  useEffect(() => { if (isAdmin && !isDemo) reloadMail() }, [isAdmin, isDemo])
   const [rwMsg, setRwMsg] = useState('')
   const [rwPending, startRw] = useTransition()
   const fileEmails = [...drafts, ...approved].filter((o) => o.channel === 'email' && (o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')))
@@ -2074,18 +2076,8 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
           {rwMsg && <p className={/rewritten/.test(rwMsg) ? 'ok' : 'error'} role="status">{rwMsg}</p>}
         </div>
       )}
-      <p className="muted small">Nothing is sent until you approve it.{drafts.some((o) => o.language && o.language !== 'en') ? ' Where a message has two languages, approve the one you want; the other is cancelled.' : ''}</p>
-      {drafts.length === 0 && approved.length === 0 ? (
-        <p className="empty">No emails to review. When the agent writes new emails, they appear here before anything is sent.</p>
-      ) : (
-        <ul className="drafts">
-          {drafts.map((o) => (
-            <DraftCard key={o.id} o={o} lead={leadById[o.lead_id]} onOpen={onOpen} />
-          ))}
-        </ul>
-      )}
       {approved.length > 0 && (
-        <>
+        <div className="ready-top">
           <h3 className="approved-head">
             {isDemo || isAdmin ? 'Approved, ready to send' : 'Approved, waiting for you to send'}
             <span className="count-badge">{approved.length}</span>
@@ -2095,7 +2087,17 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
               <ApprovedRow key={o.id} o={o} lead={leadById[o.lead_id]} isAdmin={isAdmin} />
             ))}
           </ul>
-        </>
+        </div>
+      )}
+      <p className="muted small">Nothing is sent until you approve it.{drafts.some((o) => o.language && o.language !== 'en') ? ' Where a message has two languages, approve the one you want; the other is cancelled.' : ''}</p>
+      {drafts.length === 0 && approved.length === 0 ? (
+        <p className="empty">No emails to review. When the agent writes new emails, they appear here before anything is sent.</p>
+      ) : (
+        <ul className="drafts">
+          {drafts.map((o) => (
+            <DraftCard key={o.id} o={o} lead={leadById[o.lead_id]} onOpen={onOpen} />
+          ))}
+        </ul>
       )}
     </section>
   )
