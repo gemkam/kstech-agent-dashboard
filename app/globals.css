@@ -1063,3 +1063,9 @@ h2 { font-size: 1.15rem; }
 .file-name { font-weight: 600; word-break: break-all; flex: 1 1 180px; }
 .file-actions { display: flex; gap: 0.5rem; }
 @media (max-width: 520px) { .file-actions { width: 100%; } .file-actions .btn { flex: 1; } }
+
+/* follow-up send box */
+.fu-send { display: inline-flex; flex-direction: column; gap: 0.4rem; }
+.fu-box { display: flex; flex-direction: column; gap: 0.45rem; width: 100%; }
+.fu-box textarea { width: 100%; min-width: 240px; font: inherit; padding: 0.6rem; border-radius: 10px; border: 1px solid var(--hair-2); background: transparent; color: inherit; }
+.fu-row { flex-wrap: wrap; }

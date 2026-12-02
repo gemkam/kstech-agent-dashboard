@@ -21,6 +21,8 @@ import {
   addMailAccount,
   removeMailAccount,
   rewriteFileEmails,
+  checkReplies,
+  sendFollowup,
   updateLeadEmail,
   startAgentRun,
   finishAgentRun,
@@ -59,7 +61,7 @@ const REPLIED = ['replied', 'meeting', 'won']
 const MEETING = ['meeting', 'won']
 // Once a lead has replied or is closed, follow-ups stop
 const CLOSED = ['replied', 'meeting', 'won', 'lost', 'skipped']
-const FOLLOWUP_DAYS = 3
+const FOLLOWUP_DAYS = 8
 const CHANNEL = { email: 'Email', whatsapp: 'WhatsApp', call: 'Call', visit: 'Visit' }
 
 // Guided demo: what each step says, which button moves it on, and the animation shown
@@ -970,8 +972,9 @@ export default function Dashboard({
   const followupsPanel = show(5) && (
     <section className="panel" aria-label="Follow-ups due">
       <h2>Follow-ups due</h2>
+      {isAdmin && !isDemo && <ReplyChecker clientId={client.id} />}
       {dueFollowups.length === 0 ? (
-        <p className="empty">Nothing due today. {FOLLOWUP_DAYS} days after an email is sent, a follow-up appears here if the business has not replied.</p>
+        <p className="empty">Nothing due today. If a business has not really replied, its follow-up appears here on the same weekday plus one of the next week (sent Wednesday, follow-up next Thursday). Auto-replies like "we will get back to you" do not count.</p>
       ) : (
         <ul className="fu-list">
           {dueFollowups.map((f) => {
@@ -985,6 +988,7 @@ export default function Dashboard({
                     {overdue ? `Overdue since ${fmtDate(f.due_date)}` : 'Due today'}
                   </span>
                 </button>
+                {!isDemo && isAdmin && <SendFollowupButton f={f} />}
                 {!isDemo && <FollowupDone id={f.id} />}
               </li>
             )
@@ -2584,6 +2588,10 @@ function LeadPanel({ lead, isAdmin, outreach, followups, dupOf, onOpenLead, visi
                       {o.sent_at ? `, sent ${fmtDate(o.sent_at)}` : o.status === 'rejected' ? ', cancelled' : ', draft'}
                       {o.replied_at ? `, replied ${fmtDate(o.replied_at)}` : ''}
                     </p>
+                    {o.subject && <p className="sub"><strong>Subject:</strong> {o.subject}</p>}
+                    {o.channel === 'email' && (o.attachment_name
+                      ? <p className="draft-attach">📎 Attached: {o.attachment_name}</p>
+                      : <p className="sub">No file attached</p>)}
                     <p className="msg-text" dir={RTL.includes(o.language) ? 'rtl' : undefined}>{o.message_sent || o.message_draft}</p>
                   </li>
                 ))}
@@ -2603,6 +2611,7 @@ function LeadPanel({ lead, isAdmin, outreach, followups, dupOf, onOpenLead, visi
                       {f.done ? 'Done' : `Due ${fmtDate(f.due_date)}`}
                     </p>
                     {f.draft_message && <p className="msg-text">{f.draft_message}</p>}
+                    {!isDemo && isAdmin && !f.done && <SendFollowupButton f={f} />}
                     {!isDemo && (
                       <button className="btn btn-quiet" onClick={() => toggleFollowup(f)} disabled={pending}>
                         {f.done ? 'Mark not done' : 'Mark done'}
@@ -3499,6 +3508,53 @@ function LeadTags({ lead, dueToday, dupOf, isAdmin }) {
   if (isAdmin && !lead.why_chosen && !lead.problem_found) tags.push(<span key="why" className="tag tag-dup">No reason written</span>)
   if (!tags.length) return null
   return <span className="tags">{tags}</span>
+}
+
+// Reads the Gmail inbox for real replies (auto-replies ignored). Runs once when the dashboard opens, and on tap.
+let repliesCheckedOnce = false
+function ReplyChecker({ clientId }) {
+  const [pending, startTransition] = useTransition()
+  const [msg, setMsg] = useState('')
+  const router = useRouter()
+  function run() {
+    startTransition(async () => {
+      const r = await checkReplies({ clientId })
+      if (r?.error) return setMsg(r.error)
+      const parts = [`${r.checked} sent emails checked`, `${r.replied} real ${r.replied === 1 ? 'reply' : 'replies'}`]
+      if (r.auto) parts.push(`${r.auto} auto-${r.auto === 1 ? 'reply' : 'replies'} ignored`)
+      setMsg(parts.join(', ') + '.' + (r.problems?.length ? ` ${r.problems.join(' ')}` : ''))
+      if (r.replied) router.refresh()
+    })
+  }
+  useEffect(() => { if (!repliesCheckedOnce) { repliesCheckedOnce = true; run() } }, [clientId])
+  return (
+    <div className="settings-row">
+      <button type="button" className="btn btn-quiet btn-sm" disabled={pending} onClick={run}>{pending ? 'Checking inbox...' : 'Check replies now'}</button>
+      {msg && <p className="sub" role="status">{msg}</p>}
+    </div>
+  )
+}
+
+function SendFollowupButton({ f }) {
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState('')
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState(f.draft_message || '')
+  return (
+    <span className="fu-send">
+      <button type="button" className="btn btn-quiet btn-sm" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'View follow-up'}</button>
+      {open && (
+        <span className="fu-box">
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} aria-label="Follow-up message" />
+          <button type="button" className="btn btn-primary btn-sm" disabled={pending || !text.trim()}
+            onClick={() => { setError(''); startTransition(async () => { const r = await sendFollowup({ id: f.id, message: text }); if (r?.error) setError(r.error) }) }}>
+            {pending ? 'Sending...' : 'Send follow-up'}
+          </button>
+          {error && <span className="error">{error}</span>}
+        </span>
+      )}
+    </span>
+  )
 }
 
 function FollowupDone({ id }) {

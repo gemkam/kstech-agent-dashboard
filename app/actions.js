@@ -6,7 +6,10 @@ import { createClient } from '@/lib/supabase/server'
 
 const LEAD_STATUSES = ['new', 'approved', 'skipped', 'contacted', 'replied', 'meeting', 'won', 'lost']
 // Same number of days as the client_mark_sent function in Supabase
-const FOLLOWUP_DAYS = 3
+// Sent on a Wednesday -> follow-up on the Thursday of the next week
+const FOLLOWUP_DAYS = 8
+// Follow-ups stop after this many, even with no reply
+const MAX_FOLLOWUPS = 2
 
 export async function updateLead({ id, status, notes }) {
   if (!LEAD_STATUSES.includes(status)) return { error: 'Unknown status.' }
@@ -64,7 +67,7 @@ export async function markSent({ id }) {
   const supabase = createClient()
   const { data: o, error } = await supabase
     .from('outreach')
-    .select('id, lead_id, client_id, message_draft, leads(business_name, status)')
+    .select('id, lead_id, client_id, message_draft, file_kind, leads(business_name, status)')
     .eq('id', id)
     .single()
   if (error || !o) return { error: 'Email not found.' }
@@ -85,13 +88,160 @@ export async function markSent({ id }) {
     outreach_id: o.id,
     client_id: o.client_id,
     due_date: due,
-    draft_message: 'Following up on my earlier email. Would a short call this week suit you?',
+    draft_message: followupText({ kind: o.file_kind, name: o.leads?.business_name, round: 1 }),
   })
   await supabase.from('agent_events').insert({
     client_id: o.client_id,
     kind: 'send',
     message: `Email sent to ${o.leads?.business_name || 'lead'}`,
   })
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+
+// Which Gmail sends: resume emails from the personal Gmail, everything else from the company Gmail
+async function accountForKind(supabase, fileKind) {
+  const { envAccount, decrypt } = await import('@/lib/mailAccounts')
+  const want = fileKind === 'resume' ? 'resume' : 'company'
+  const { data: list } = await supabase.from('mail_accounts').select('id, email, display_name, provider, smtp_host, smtp_port, secret, purpose').order('created_at')
+  const rows = list || []
+  const fixed = want === 'resume' ? 'gemkam@gmail.com' : 'kzstech000@gmail.com'
+  const r = rows.find((x) => x.email === fixed) || rows.find((x) => x.purpose === want)
+  if (r) {
+    try { return { acc: { email: r.email, display_name: r.display_name, provider: r.provider, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) } } }
+    catch { return { error: 'Could not unlock this account. MAIL_SECRET may have changed; add the account again.' } }
+  }
+  if (envAccount()?.email === fixed) return { acc: { ...envAccount(), provider: 'gmail' } }
+  return { error: `${fixed} is not connected yet. Add it on Settings > Email accounts with its app password.` }
+}
+
+// Short, warm follow-up. Round 1 one week after the first email, round 2 a week later.
+function followupText({ kind, name, round = 1 }) {
+  const co = String(name || '').trim() || 'your team'
+  if (kind === 'resume') {
+    return round === 1
+      ? `Good day! I hope you are doing well. I am following up on my application to ${co} last week, with my CV attached. I would be truly grateful for a few minutes of your time, even a short call, whenever it suits you.\n\nThank you for your kind consideration.`
+      : `Good day! Just a gentle reminder about my application to ${co}. I am still very keen to be part of your team, and I would be happy to meet at any time that suits you.\n\nThank you once again.`
+  }
+  return round === 1
+    ? `Good day! I hope all is well at ${co}. I am just following up on our company profile I sent last week. Whatever ${co} needs in IT, we tailor it to your business and budget, at competitive prices with a clear quotation upfront.\n\nWould a short visit or a quick call this week suit you?`
+    : `Good day! A quick last note from our side. If ${co} ever needs reliable IT support, networking, CCTV or business software, we are right here in Al Khuwair, Muscat, and happy to visit at a time that suits you.\n\nThank you for your time.`
+}
+
+// IMAP server for reading replies (same mailbox that sent the email)
+const IMAP_HOSTS = { gmail: 'imap.gmail.com', outlook: 'outlook.office365.com', yahoo: 'imap.mail.yahoo.com', zoho: 'imap.zoho.com' }
+const FREE_MAIL = /^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|aol|omantel|omantel\.net|ymail)\./i
+
+// "Thank you, we will get back to you" and out-of-office mails are not real replies
+function isAutoReply({ subject, headers, text }) {
+  const h = String(headers || '').toLowerCase()
+  if (/^auto-submitted:\s*(?!no\b)\S+/m.test(h) || /^x-autoreply:|^x-autorespond:|^x-auto-response-suppress:\s*all/m.test(h) || /^precedence:\s*(auto_reply|bulk|junk)/m.test(h)) return true
+  if (/(auto(matic)?[\s_-]*(reply|response|responder)|out of (the )?office|\booo\b|away from (the )?office|on (annual )?leave|delivery status|undeliver|mail delivery|returned mail|we have received|received your (email|message|enquiry|inquiry|mail)|thank you for (your|contacting|reaching|writing))/i.test(subject || '')) return true
+  const body = String(text || '').replace(/^>.*$/gm, '').replace(/On .{5,120} wrote:[\s\S]*$/i, '').trim()
+  if (body.length < 450 && /(get back to you|will (respond|reply|revert|contact you)|as soon as possible|we have received|received your|thank you for (your|reaching|contacting|writing))/i.test(body)) return true
+  return false
+}
+
+// Admin: read the Gmail inbox and find real replies to sent emails. Real reply -> lead "Replied", follow-ups stop.
+export async function checkReplies({ clientId }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can check replies.' }
+  const since = new Date(Date.now() - 60 * 86400000).toISOString()
+  const { data: rows, error } = await supabase.from('outreach')
+    .select('id, lead_id, client_id, file_kind, sent_at, status, channel, leads(business_name, email, status)')
+    .eq('client_id', clientId).eq('channel', 'email').eq('status', 'sent').gte('sent_at', since).limit(400)
+  if (error) return { error: 'Could not read sent emails.' }
+  const sent = (rows || []).filter((o) => o.leads?.email)
+  if (!sent.length) return { ok: true, checked: 0, replied: 0, auto: 0 }
+
+  const { ImapFlow } = await import('imapflow')
+  let replied = 0, auto = 0, checked = 0
+  const problems = []
+  for (const kind of ['company', 'resume']) {
+    const list = sent.filter((o) => (o.file_kind === 'resume' ? 'resume' : 'company') === kind)
+    if (!list.length) continue
+    const picked = await accountForKind(supabase, kind === 'resume' ? 'resume' : null)
+    if (picked.error) { problems.push(picked.error); continue }
+    const acc = picked.acc
+    const host = IMAP_HOSTS[acc.provider] || IMAP_HOSTS.gmail
+    const client = new ImapFlow({ host, port: 993, secure: true, auth: { user: acc.email, pass: acc.pass }, logger: false })
+    try {
+      await client.connect()
+      const lock = await client.getMailboxLock('INBOX')
+      try {
+        for (const o of list) {
+          checked++
+          const addr = o.leads.email.toLowerCase()
+          const domain = addr.split('@')[1]
+          const after = new Date(o.sent_at)
+          let uids = (await client.search({ from: addr, since: after }, { uid: true })) || []
+          if (!uids.length && domain && !FREE_MAIL.test(domain)) uids = (await client.search({ from: `@${domain}`, since: after }, { uid: true })) || []
+          if (!uids.length) continue
+          let real = null
+          for await (const m of client.fetch(uids.slice(-10), { uid: true, envelope: true, internalDate: true, headers: true, bodyParts: ['1', 'TEXT'] }, { uid: true })) {
+            if (m.internalDate && new Date(m.internalDate) < after) continue
+            const parts = m.bodyParts ? [...m.bodyParts.values()].map((b) => b.toString('utf8')) : []
+            const text = (parts[0] || parts[1] || '').slice(0, 3000)
+            if (isAutoReply({ subject: m.envelope?.subject, headers: m.headers?.toString('utf8'), text })) { auto++; continue }
+            real = m.internalDate ? new Date(m.internalDate).toISOString() : new Date().toISOString()
+          }
+          if (!real) continue
+          replied++
+          await supabase.from('outreach').update({ status: 'replied', replied_at: real }).eq('id', o.id)
+          if (['new', 'approved', 'contacted'].includes(o.leads.status)) {
+            await supabase.from('leads').update({ status: 'replied', updated_at: new Date().toISOString() }).eq('id', o.lead_id)
+          }
+          await supabase.from('followups').update({ done: true }).eq('outreach_id', o.id).eq('done', false)
+          await supabase.from('agent_events').insert({ client_id: o.client_id, kind: 'reply', message: `${o.leads.business_name} replied` })
+        }
+      } finally { lock.release() }
+      await client.logout()
+    } catch (e) {
+      problems.push(`${acc.email}: ${String(e?.message || e).slice(0, 120)}`)
+      try { await client.close() } catch {}
+    }
+  }
+  revalidatePath('/dashboard')
+  return { ok: true, checked, replied, auto, problems }
+}
+
+// Admin: send a due follow-up from the same Gmail, as "Re:" to the first email. A second one is planned a week later.
+export async function sendFollowup({ id, message }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can send follow-ups.' }
+  const { data: f } = await supabase.from('followups').select('id, lead_id, client_id, outreach_id, draft_message, done').eq('id', id).single()
+  if (!f) return { error: 'Follow-up not found.' }
+  if (f.done) return { error: 'Already done.' }
+  const { data: o } = await supabase.from('outreach').select('id, subject, file_kind, status, sender_name, leads(business_name, email, status, do_not_contact)').eq('id', f.outreach_id).single()
+  if (!o) return { error: 'The first email was not found.' }
+  if (o.status === 'replied' || ['replied', 'meeting', 'won', 'lost'].includes(o.leads?.status)) return { error: 'They already replied, so no follow-up is needed.' }
+  if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
+  const to = o.leads?.email
+  if (!to) return { error: 'This lead has no email address.' }
+  const picked = await accountForKind(supabase, o.file_kind)
+  if (picked.error) return { error: picked.error }
+  const acc = picked.acc
+  const text = String(message || f.draft_message || '').trim() || followupText({ kind: o.file_kind, name: o.leads?.business_name })
+  const subject = o.subject ? (/^re:/i.test(o.subject) ? o.subject : `Re: ${o.subject}`) : `Following up, ${o.leads?.business_name || ''}`.trim()
+  const { makeTransport } = await import('@/lib/mailAccounts')
+  const name = o.sender_name || acc.display_name
+  try {
+    const t = await makeTransport({ host: acc.host, port: acc.port, user: acc.email, pass: acc.pass })
+    await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject, text })
+  } catch (e) {
+    return { error: `${acc.email} did not send it: ${String(e?.message || e).slice(0, 160)}` }
+  }
+  const now = new Date().toISOString()
+  await supabase.from('followups').update({ done: true, draft_message: text }).eq('id', id)
+  const { count } = await supabase.from('followups').select('id', { count: 'exact', head: true }).eq('outreach_id', f.outreach_id)
+  if ((count || 1) < MAX_FOLLOWUPS) {
+    await supabase.from('followups').insert({
+      lead_id: f.lead_id, outreach_id: f.outreach_id, client_id: f.client_id,
+      due_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+      draft_message: followupText({ kind: o.file_kind, name: o.leads?.business_name, round: 2 }),
+    })
+  }
+  await supabase.from('agent_events').insert({ client_id: f.client_id, kind: 'send', message: `Follow-up sent to ${o.leads?.business_name || 'lead'} (${now.slice(0, 10)})` })
   revalidatePath('/dashboard')
   return { ok: true }
 }
@@ -187,21 +337,9 @@ export async function sendEmailNow({ id, accountId }) {
     } catch { /* no file for this email */ }
   }
 
-  // Which mailbox: the one picked, else the one set for this kind of email (resume -> personal, company -> company)
-  const want = o.file_kind === 'resume' ? 'resume' : 'company'
-  const { data: list } = await supabase.from('mail_accounts').select('id, email, display_name, smtp_host, smtp_port, secret, purpose').order('created_at')
-  const rows = list || []
-  // fixed: resume emails from the personal Gmail, everything else from the company Gmail
-  const fixed = want === 'resume' ? 'gemkam@gmail.com' : 'kzstech000@gmail.com'
-  let r = rows.find((x) => x.email === fixed) || rows.find((x) => x.purpose === want)
-  let acc = null
-  if (r) {
-    try { acc = { email: r.email, display_name: r.display_name, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) } }
-    catch { return { error: 'Could not unlock this account. MAIL_SECRET may have changed; add the account again.' } }
-  } else if (envAccount()?.email === fixed) {
-    acc = envAccount()
-  }
-  if (!acc) return { error: `${fixed} is not connected yet. Add it on Settings > Email accounts with its app password.` }
+  const picked = await accountForKind(supabase, o.file_kind)
+  if (picked.error) return { error: picked.error }
+  const acc = picked.acc
 
   const attachments = []
   if (o.attachment_url) {
