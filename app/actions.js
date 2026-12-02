@@ -602,8 +602,10 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     }
   }
 
-  const bye = who ? `Best regards,\n${who}` : 'Best regards'
-  const us = who ? `We are ${who}${aHead ? `, ${aHead}` : ''}.` : ''
+  // a real local address makes the email look genuine, not spam
+  const place = 'Al Khuwair, Muscat, Oman'
+  const bye = who ? `Best regards,\n${who}\n${place}` : `Best regards\n${place}`
+  const us = who ? `We are ${who}${aHead ? `, ${aHead}` : ''}, based in ${place}.` : `We are based in ${place}.`
   // short on purpose: two paragraphs that read in a few seconds on a phone
   const main = pickFor(name + 'main', [
     `Whatever ${name} needs, we tailor it to your business and budget, at competitive prices with a clear quotation upfront. Our local team replies fast on call and WhatsApp and visits your site when needed.`,
