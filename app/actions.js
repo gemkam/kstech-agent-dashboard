@@ -541,7 +541,7 @@ function oneOf(type) {
   let one = t === 'rent a car' ? 'car rental company' : t === 'event companies' ? 'event company' : t === 'car businesses' ? 'car business'
     : COMPANY_WORDS.test(t) ? `${t} company` : t.endsWith('ies') ? t.slice(0, -3) + 'y' : t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t
   one = one.replace("men's barber", "men's barber shop")
-  return `${/^[aeiou]/.test(one) ? 'an' : 'a'} ${one}`
+  return `${/^[aeiou]/.test(one) && !/^(uni|use|usu|eu|one)/.test(one) ? 'an' : 'a'} ${one}`
 }
 // lower-case the first letter only when it is a normal word (keeps IT, CCTV, HSE)
 const lowFirst = (t) => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t
@@ -554,43 +554,71 @@ function englishName(n) {
   return t || String(n || '').trim()
 }
 
+// No dashes anywhere in emails: they read as machine written
+const noDash = (t) => String(t || '').replace(/\s*[‒–—―]\s*/g, ', ').replace(/\s+-\s+/g, ', ').replace(/^[\s,\-•*·]+/, '').replace(/,\s*,/g, ',').trim()
+// same company always gets the same wording, different companies get different wording
+const pickFor = (key, list) => list[[...String(key || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % list.length]
+// points from the file as easy sentences, not a bullet list
+const asSentences = (list) => list.slice(0, 3).map((h) => { const t = noDash(h).replace(/[.;:,]+$/, ''); return t ? t[0].toUpperCase() + t.slice(1) + '.' : '' }).filter(Boolean).join(' ')
+
 function fileMessage({ file, name: rawName, contact, type, why, attached = true }) {
-  const name = englishName(rawName)
+  const name = noDash(englishName(rawName))
   // portfolio emails end with the name from the file only; resume emails carry name, mobile and location
-  const who = file.person || ''
-  const bye = who ? `Best regards,\n${who}` : 'Best regards'
+  const who = noDash(file.person || '')
   const dear = contact === 'HR' ? 'Dear Hiring Team' : contact === 'General manager' ? 'Dear General Manager' : contact === 'Administrator' ? 'Dear Administrator' : 'Dear Sir or Madam'
   const kindOf = oneOf(type)
-  const reason = lowFirst(String(why || '').replace(/\.$/, '').replace(/^(needs|hires)\s+/i, '').trim())
-  const points = file.highlights.length ? `\n${file.highlights.map((h) => `- ${h.replace(/\.$/, '')}`).join('\n')}` : ''
-  const head = file.headline ? lowFirst(file.headline.replace(/^an? /i, '')) : ''
+  const reason = noDash(lowFirst(String(why || '').replace(/\.$/, '').replace(/^(needs|hires)\s+/i, '').trim()))
+  const generic = /^(people with this experience|these services)$/i.test(reason)
+  const head = file.headline ? noDash(lowFirst(file.headline.replace(/^an? /i, ''))) : ''
   const aHead = head ? `${/^[aeiou]/i.test(head) ? 'an' : 'a'} ${head}` : ''
+  const snapshot = asSentences(file.highlights || [])
+
   if (file.kind === 'resume') {
-    // a proper cover letter, signed with full name, mobile number and location
-    const sign = ['Best regards,', who || '[Your full name]', file.phone ? `Mobile: ${file.phone}` : 'Mobile: [your mobile number]', file.location ? `Location: ${file.location}` : 'Location: [your city, country]'].join('\n')
-    const opening = `I am writing to express my interest in joining ${name} in a suitable role, now or in the future.${aHead ? ` I am ${aHead}.` : ''}`
-    const generic = /^(people with this experience|these services)$/i.test(reason)
+    const sign = ['Best regards,', who || '[Your full name]', file.phone ? `Mobile: ${noDash(file.phone)}` : 'Mobile: [your mobile number]', file.location ? `Location: ${noDash(file.location)}` : 'Location: [your city, country]'].join('\n')
+    const hello = pickFor(name, [
+      `Warm greetings! I hope this email finds you and the team at ${name} in the best of health and spirits.`,
+      `Greetings of the day! I hope all is well at ${name}.`,
+      `A very good day to you! I hope this note finds everyone at ${name} doing wonderfully.`,
+    ])
+    const me = `${who ? `My name is ${who}` : 'I am writing to you'}${aHead ? `, and I am ${aHead}` : ''}. I would be truly delighted to join ${name} in a suitable role, whether there is an opening today or one coming up soon.`
     const fit = kindOf && reason && !generic
-      ? `As ${kindOf}, ${name} needs ${reason}. My experience matches this need, and I am confident I can add value to your team from the first day.`
-      : `I am confident that my experience and skills can add real value to ${name} and its team.`
-    const strengths = file.highlights.length
-      ? `My key strengths include:${points}`
-      : ''
-    const close = `${attached ? 'I have attached my CV for your review.' : `My full CV is here:\n${file.url}`} I would welcome the opportunity to meet or speak with you to discuss how I can contribute to ${name}.\n\nThank you for your time and consideration.`
+      ? pickFor(name + 'fit', [
+        `Being ${kindOf}, ${name} needs ${reason}. That is exactly the kind of work I love doing, and I know I can bring real value to your team from day one.`,
+        `I understand that ${kindOf} like ${name} needs ${reason}. Honestly, this is where I am at my best, and I would bring the same energy and care to your team.`,
+        `${kindOf[0].toUpperCase() + kindOf.slice(1)} like ${name} needs ${reason}, and this is my home ground. I would be happy to put my experience to work for your team.`,
+      ])
+      : `I have followed the good work of ${name}, and I am confident my experience can add real value to your team.`
+    const snap = snapshot ? `A quick snapshot of what I bring: ${snapshot}` : ''
+    const cv = attached ? 'Kindly find my CV attached for your kind reference.' : `Kindly find my CV here for your kind reference:\n${file.url}`
+    const ask = pickFor(name + 'ask', [
+      'If you can spare a few minutes, I would be very happy to meet you or have a short call at your convenience.',
+      'I would be grateful for a chance to meet you, even for a short chat over a cup of tea or a quick call.',
+      'It would be my pleasure to meet you in person or speak over the phone, whenever it suits you.',
+    ])
     return {
-      subject: `Application for a suitable position at ${name}${who ? ` | ${who}` : ''}`.slice(0, 190),
-      body: [`${dear},`, opening, fit, strengths, close, sign].filter(Boolean).join('\n\n'),
-      short: `Good day. ${who ? `My name is ${who}${aHead ? `, ${aHead}` : ''}. ` : ''}I would like to apply for any suitable position at ${name}. My CV:\n${file.url}\n\n${sign.replace('Best regards,\n', '')}`,
+      subject: `Application for a suitable position at ${name}${who ? `, ${who}` : ''}`.slice(0, 190),
+      body: [`${dear},`, hello, me, fit, snap, `${cv} ${ask}`, 'Thank you so much for your time. Looking forward to hearing from you.', sign].filter(Boolean).join('\n\n'),
+      short: `Good day! ${who ? `My name is ${who}${aHead ? `, ${aHead}` : ''}. ` : ''}I would love to join ${name} in a suitable role. Kindly find my CV here:\n${file.url}\n\n${sign.replace('Best regards,\n', '')}`,
     }
   }
-  const fit = kindOf && reason
-    ? `As ${kindOf}, ${name} relies on ${reason}, and this is exactly what we provide.`
-    : `We believe our services can support ${name}.`
-  const intro = who ? `We are ${who}${aHead ? `, ${aHead}` : ''}. ` : ''
+
+  const bye = who ? `Best regards,\n${who}` : 'Best regards'
+  const us = who ? `We are ${who}${aHead ? `, ${aHead}` : ''}.` : ''
+  const fit = kindOf && reason && !generic
+    ? pickFor(name, [
+      `Being ${kindOf}, ${name} relies on ${reason} every single day. That is exactly what we do, and we do it with care.`,
+      `We know that ${kindOf} like ${name} counts on ${reason}. This is our bread and butter, and we would love to take this load off your shoulders.`,
+      `For ${kindOf} like ${name}, ${reason} has to simply work, every day. Making that happen is our job, and we enjoy it.`,
+    ])
+    : `We would love to support ${name} and make things a little easier for your team.`
+  const snap = snapshot ? `A quick look at what we offer: ${snapshot}` : ''
   return {
-    subject: `${who ? `${who} for ` : 'Company profile for '}${name}${file.niche ? `: ${file.niche}` : ''}`.slice(0, 190),
-    body: `${dear},\n\nGood day. ${intro}${fit}${points ? `\n\nWhat we offer:${points}` : ''}\n\n${attached ? 'Please find our company profile attached.' : `Our full company profile is here:\n${file.url}`}\n\nWe would welcome a short meeting to see how we can support your team.\n\n${bye}`,
-    short: `Good day. ${intro}${fit} Our company profile:\n${file.url}${who ? `\n\n${who}` : ''}`,
+    subject: `${who ? `${who} for ` : 'Company profile for '}${name}${file.niche ? `: ${noDash(file.niche)}` : ''}`.slice(0, 190),
+    body: [`${dear},`, `Good day! I hope this email finds you and the team at ${name} doing well. ${us}`.trim(), fit, snap,
+      attached ? 'Kindly find our company profile attached for your kind reference.' : `Kindly find our company profile here:\n${file.url}`,
+      'We would be happy to visit you for a short meeting, or have a quick call, at a time that suits you. No pressure at all, just a friendly chat to see how we can help.',
+      'Thank you for your time. Looking forward to hearing from you.', bye].filter(Boolean).join('\n\n'),
+    short: `Good day! ${us ? us + ' ' : ''}${fit} Kindly find our company profile here:\n${file.url}${who ? `\n\n${who}` : ''}`,
   }
 }
 
