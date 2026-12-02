@@ -604,8 +604,13 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
 
   // a real local address makes the email look genuine, not spam
   const place = 'Al Khuwair, Muscat, Oman'
-  const bye = who ? `Best regards,\n${who}\n${place}` : `Best regards\n${place}`
-  const us = who ? `We are ${who}${aHead ? `, ${aHead}` : ''}, based in ${place}.` : `We are based in ${place}.`
+  // the AI sometimes takes a slogan ("IT that runs.") as the company name: then use the name from the file name
+  const fromFile = noDash(String(file.fileName || '').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_]+/g, ' ')
+    .replace(/\b(company profile|company portfolio|profile|portfolio|brochure|final|v\d+)\b/gi, ' ').replace(/\s+/g, ' ').trim())
+  const looksCo = (t) => /\b(LLC|L\.L\.C|SAOC|SAOG|SPC|Co\.?|Company|Trading|Est\.?|Establishment|Group|Enterprises|Tech|Technologies|Solutions|Services)\b/i.test(t)
+  const coName = (who && looksCo(who) && !/\.$/.test(who)) ? who : (fromFile && looksCo(fromFile) ? fromFile : who.replace(/\.$/, ''))
+  const bye = coName ? `Best regards,\n${coName}\n${place}` : `Best regards\n${place}`
+  const us = coName ? `We are ${coName}${aHead ? `, ${aHead}` : ''}, based in ${place}.` : `We are based in ${place}.`
   // short on purpose: two paragraphs that read in a few seconds on a phone
   const main = pickFor(name + 'main', [
     `Whatever ${name} needs, we tailor it to your business and budget, at competitive prices with a clear quotation upfront. Our local team replies fast on call and WhatsApp and visits your site when needed.`,
@@ -616,9 +621,9 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     ? 'Kindly find our company profile attached. We would be happy to visit you for a short meeting at a time that suits you.'
     : `Kindly find our company profile here:\n${file.url}\nWe would be happy to visit you for a short meeting at a time that suits you.`
   return {
-    subject: `${who ? `${who} for ` : 'Company profile for '}${name}${file.niche ? `: ${noDash(file.niche)}` : ''}`.slice(0, 190),
+    subject: `${coName ? `${coName} for ` : 'Company profile for '}${name}${file.niche ? `: ${noDash(file.niche)}` : ''}`.slice(0, 190),
     body: [`${dear},`, p1, p2, bye].join('\n\n'),
-    short: `Good day! ${us ? us + ' ' : ''}Whatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${who ? `\n\n${who}` : ''}`,
+    short: `Good day! ${us ? us + ' ' : ''}Whatever you need will be tailored to your business and budget. Competitive prices and a clear quotation upfront.\n\nKindly find our company profile here:\n${file.url}${coName ? `\n\n${coName}` : ''}`,
   }
 }
 
