@@ -610,7 +610,7 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   const looksCo = (t) => /\b(LLC|L\.L\.C|SAOC|SAOG|SPC|Co\.?|Company|Trading|Est\.?|Establishment|Group|Enterprises|Tech|Technologies|Solutions|Services)\b/i.test(t)
   const coName = (who && looksCo(who) && !/\.$/.test(who)) ? who : (fromFile && looksCo(fromFile) ? fromFile : who.replace(/\.$/, ''))
   const bye = coName ? `Best regards,\n${coName}\n${place}` : `Best regards\n${place}`
-  const us = coName ? `We are ${coName}${aHead ? `, ${aHead}` : ''}, based in ${place}.` : `We are based in ${place}.`
+  const us = coName ? `We are ${coName}, based in ${place}.` : `We are based in ${place}.`
   // short on purpose: two paragraphs that read in a few seconds on a phone
   const main = pickFor(name + 'main', [
     `Whatever ${name} needs, we tailor it to your business and budget, at competitive prices with a clear quotation upfront. Our local team replies fast on call and WhatsApp and visits your site when needed.`,
