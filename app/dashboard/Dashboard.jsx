@@ -2319,7 +2319,7 @@ function whatsappLink(lead, o) {
 let mailReadyPromise = null
 const mailListeners = new Set()
 function reloadMail() {
-  mailReadyPromise = mailReady().catch(() => ({ ready: false, accounts: [] }))
+  mailReadyPromise = mailReady().catch(() => ({ ready: false, accounts: [], failed: true }))
   mailReadyPromise.then((x) => mailListeners.forEach((f) => f(x)))
 }
 function useMailReady(isAdmin) {
@@ -2425,7 +2425,13 @@ function EmailAccounts() {
       <h2>Email accounts</h2>
       <p className="muted small">Portfolio and company emails go from {COMPANY_FROM}. Resume emails go from {RESUME_FROM}. Add both here with their app passwords.</p>
       {!mail && <p className="muted small">Loading...</p>}
-      {mail && (
+      {mail?.failed && (
+        <div className="settings-row">
+          <p className="error" style={{ margin: 0 }}>Could not load your saved accounts. The dashboard was updated, so this page is old. Your accounts are still saved.</p>
+          <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
+        </div>
+      )}
+      {mail && !mail.failed && (
         <ul className="acct-list">
           {mail.accounts.map((a) => (
             <li key={a.id}>
