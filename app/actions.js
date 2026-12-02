@@ -170,7 +170,7 @@ export async function checkReplies({ clientId }) {
   if (!sent.length) return { ok: true, checked: 0, replied: 0, auto: 0 }
 
   const { ImapFlow } = await import('imapflow')
-  let replied = 0, auto = 0, checked = 0
+  let replied = 0, auto = 0, checked = 0, bounced = 0
   const problems = []
   for (const kind of ['company', 'resume']) {
     const list = sent.filter((o) => (o.file_kind === 'resume' ? 'resume' : 'company') === kind)
@@ -189,6 +189,25 @@ export async function checkReplies({ clientId }) {
           const addr = o.leads.email.toLowerCase()
           const domain = addr.split('@')[1]
           const after = new Date(o.sent_at)
+          // bounce: "mailbox disabled", "address not found" -> stop follow-ups and flag the email
+          const bounceIds = [
+            ...((await client.search({ from: 'mailer-daemon', body: addr, since: after }, { uid: true })) || []),
+            ...((await client.search({ from: 'postmaster', body: addr, since: after }, { uid: true })) || []),
+            ...(domain ? ((await client.search({ from: `@${domain}`, subject: 'Undeliverable', since: after }, { uid: true })) || []) : []),
+            ...(domain ? ((await client.search({ from: `@${domain}`, body: "couldn't be", since: after }, { uid: true })) || []) : []),
+          ]
+          if (bounceIds.length) {
+            bounced++
+            await supabase.from('outreach').update({ status: 'no_reply' }).eq('id', o.id)
+            await supabase.from('followups').update({ done: true }).eq('outreach_id', o.id).eq('done', false)
+            const { data: ld } = await supabase.from('leads').select('notes').eq('id', o.lead_id).single()
+            const note = `Email bounced (${addr} not working). Find another email or visit.`
+            if (!String(ld?.notes || '').includes('Email bounced')) {
+              await supabase.from('leads').update({ notes: [ld?.notes, note].filter(Boolean).join('\n'), updated_at: new Date().toISOString() }).eq('id', o.lead_id)
+            }
+            await supabase.from('agent_events').insert({ client_id: o.client_id, kind: 'clear', message: `${o.leads.business_name}: email bounced` })
+            continue
+          }
           let uids = (await client.search({ from: addr, since: after }, { uid: true })) || []
           if (!uids.length && domain && !FREE_MAIL.test(domain)) uids = (await client.search({ from: `@${domain}`, since: after }, { uid: true })) || []
           if (!uids.length) continue
@@ -217,7 +236,7 @@ export async function checkReplies({ clientId }) {
     }
   }
   revalidatePath('/dashboard')
-  return { ok: true, checked, replied, auto, problems }
+  return { ok: true, checked, replied, auto, bounced, problems }
 }
 
 // Admin: send a due follow-up from the same Gmail, as "Re:" to the first email. A second one is planned two weeks later.
@@ -239,7 +258,7 @@ export async function sendFollowup({ id, message }) {
   const text = String(message || f.draft_message || '').trim() || followupText({ kind: o.file_kind, name: o.leads?.business_name })
   const subject = o.subject ? (/^re:/i.test(o.subject) ? o.subject : `Re: ${o.subject}`) : `Following up, ${o.leads?.business_name || ''}`.trim()
   const { makeTransport } = await import('@/lib/mailAccounts')
-  const name = o.sender_name || acc.display_name
+  const name = o.file_kind === 'resume' ? (o.sender_name || acc.display_name) : (acc.display_name || o.sender_name)
   try {
     const t = await makeTransport({ host: acc.host, port: acc.port, user: acc.email, pass: acc.pass })
     await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject, text })
@@ -365,7 +384,7 @@ export async function sendEmailNow({ id, accountId }) {
     attachments.push({ filename: o.attachment_name || 'attachment.pdf', content: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || undefined })
   }
   const { makeTransport } = await import('@/lib/mailAccounts')
-  const name = o.sender_name || acc.display_name
+  const name = o.file_kind === 'resume' ? (o.sender_name || acc.display_name) : (acc.display_name || o.sender_name)
   try {
     const t = await makeTransport({ host: acc.host, port: acc.port, user: acc.email, pass: acc.pass })
     await t.sendMail({ from: name ? { name, address: acc.email } : acc.email, to, subject: o.subject || '', text: o.message_draft || '', attachments })

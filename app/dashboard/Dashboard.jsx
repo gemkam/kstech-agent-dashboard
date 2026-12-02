@@ -3531,8 +3531,9 @@ function ReplyChecker({ clientId }) {
       if (r?.error) return setMsg(r.error)
       const parts = [`${r.checked} sent emails checked`, `${r.replied} real ${r.replied === 1 ? 'reply' : 'replies'}`]
       if (r.auto) parts.push(`${r.auto} auto-${r.auto === 1 ? 'reply' : 'replies'} ignored`)
+      if (r.bounced) parts.push(`${r.bounced} bounced (email not working, follow-ups stopped, see the lead note)`)
       setMsg(parts.join(', ') + '.' + (r.problems?.length ? ` ${r.problems.join(' ')}` : ''))
-      if (r.replied) router.refresh()
+      if (r.replied || r.bounced) router.refresh()
     })
   }
   useEffect(() => { if (!repliesCheckedOnce) { repliesCheckedOnce = true; run() } }, [clientId])
