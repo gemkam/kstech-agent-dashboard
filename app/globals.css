@@ -1104,3 +1104,23 @@ h2 { font-size: 1.15rem; }
 /* Email accounts: Send as switch for the company account */
 .sender-switch { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .sender-switch select { min-width: 12rem; }
+
+/* Install app button */
+.install-app {
+  position: fixed; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom)); z-index: 30;
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.35rem 0.95rem 0.35rem 0.35rem; border-radius: 999px;
+  font: inherit; font-size: 0.85rem; font-weight: 700; color: #b8ffda; cursor: pointer;
+  background: #04140d; border: 1px solid rgba(60, 255, 160, 0.55);
+  box-shadow: 0 0 0 0 rgba(60, 255, 160, 0.5), 0 6px 18px rgba(0, 0, 0, 0.35);
+  animation: installGlow 2.4s ease-in-out infinite;
+}
+.install-app img { border-radius: 50%; }
+@keyframes installGlow { 50% { box-shadow: 0 0 0 6px rgba(60, 255, 160, 0), 0 6px 18px rgba(0, 0, 0, 0.35); } }
+@media (max-width: 900px) { .install-app { bottom: calc(84px + env(safe-area-inset-bottom)); } }
+.install-help { position: fixed; inset: 0; z-index: 40; background: var(--overlay, rgba(0,0,0,0.5)); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.install-card { background: var(--surface, #fff); color: var(--text, #111); border-radius: 16px; padding: 1.25rem; max-width: 380px; width: 100%; box-shadow: 0 20px 50px rgba(0,0,0,0.35); }
+.install-head { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
+.install-head img { border-radius: 12px; }
+.install-card ol { padding-left: 1.2rem; margin: 0 0 1rem; display: grid; gap: 0.45rem; font-size: 0.9rem; }
+.install-card .btn { width: 100%; justify-content: center; }

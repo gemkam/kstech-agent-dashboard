@@ -1,5 +1,6 @@
 export default function manifest() {
   return {
+    id: '/dashboard',
     name: 'KS Tech Leads',
     short_name: 'KS Tech',
     description: 'Lead generation and outreach dashboard by KS Tech LLC',
