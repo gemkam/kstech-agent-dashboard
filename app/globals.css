@@ -1100,3 +1100,7 @@ h2 { font-size: 1.15rem; }
 .bulk-sending { background: var(--gold-soft); color: var(--gold-bright); }
 .bulk-sent { background: rgba(47, 122, 85, 0.15); color: #2f7a55; }
 .bulk-error { background: rgba(220, 38, 38, 0.12); color: var(--lost); }
+
+/* Email accounts: Send as switch for the company account */
+.sender-switch { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.sender-switch select { min-width: 12rem; }

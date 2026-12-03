@@ -396,6 +396,18 @@ export async function setMailPurpose({ id, purpose }) {
   return { ok: true }
 }
 
+// Admin: change the sender name of a connected account (no app password needed)
+export async function setSenderName({ id, name }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can change email accounts.' }
+  const n = String(name || '').trim().slice(0, 80)
+  if (!n) return { error: 'Pick a sender name.' }
+  const { error } = await supabase.from('mail_accounts').update({ display_name: n }).eq('id', id)
+  if (error) return { error: 'Could not save the sender name.' }
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+
 export async function removeMailAccount({ id }) {
   const supabase = createClient()
   if (!(await isAdminUser(supabase))) return { error: 'Only admins can remove email accounts.' }

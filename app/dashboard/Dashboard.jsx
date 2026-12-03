@@ -25,6 +25,7 @@ import {
   mailReady,
   addMailAccount,
   removeMailAccount,
+  setSenderName,
   rewriteFileEmails,
   checkReplies,
   rejectApproved,
@@ -821,7 +822,11 @@ export default function Dashboard({
   const companyPicker = isAdmin ? (
     <label className="client-switch">
       <span className="sr-only">Viewing company</span>
-      <select value={client.slug} onChange={(e) => router.push(`/dashboard?client=${e.target.value}`)}>
+      <select defaultValue={client.slug} onChange={(e) => {
+        // full page load: works on phones, where the in-app switch could snap back to the old company
+        const slug = e.target.value
+        if (slug && slug !== client.slug) window.location.assign(`/dashboard?client=${encodeURIComponent(slug)}`)
+      }}>
         {[...clients.filter((c) => !c.is_demo), ...clients.filter((c) => c.is_demo)
           .sort((x, y) => SERVICE_KEYS.indexOf(x.demo_kind) - SERVICE_KEYS.indexOf(y.demo_kind))].map((c) => (
           <option key={c.id} value={c.slug}>{companyLabel(c)}</option>
@@ -2589,6 +2594,9 @@ function accountFor(accounts, kind) {
 }
 const PURPOSE_LABEL = { company: 'Company emails (portfolio, offers)', resume: 'Resume emails (job applications)', any: 'Any email' }
 const MAIL_PROVIDERS = [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail / Microsoft 365'], ['yahoo', 'Yahoo'], ['zoho', 'Zoho'], ['other', 'Other (company email)']]
+// Names the company account can send as. Switch here before sending; replies keep coming to the same inbox.
+const SENDER_NAMES = ['KS TECH LLC', 'Muscat Pack Supply']
+
 function EmailAccounts() {
   const mail = useMailReady(true)
   const [open, setOpen] = useState(false)
@@ -2612,6 +2620,13 @@ function EmailAccounts() {
       setMsg(r?.error || `Removed ${a.email}.`); reloadMail()
     })
   }
+  function changeSender(a, name) {
+    if (!name || name === a.display_name) return
+    startTransition(async () => {
+      const r = await setSenderName({ id: a.id, name })
+      setMsg(r?.error || `Saved. Company emails now go out as ${name}.`); reloadMail()
+    })
+  }
   const help = f.provider === 'gmail' ? 'Gmail: turn on 2-Step Verification, then myaccount.google.com > App passwords > create one. Paste the 16 letters here.'
     : f.provider === 'outlook' ? 'Outlook: account.microsoft.com > Security > Advanced options > App passwords (needs two-step verification).'
     : f.provider === 'other' ? 'Ask your email host for the SMTP server and port (often 465 or 587).'
@@ -2633,6 +2648,16 @@ function EmailAccounts() {
             <li key={a.id}>
               <span><strong>{a.email}</strong>{a.display_name ? ` (${a.display_name})` : ''}{a.id === 'env' ? ', set in Vercel' : ''}</span>
               <span className="sub">{a.email === COMPANY_FROM ? 'Company emails (portfolio)' : a.email === RESUME_FROM ? 'Resume emails' : PURPOSE_LABEL[a.purpose || 'any']}</span>
+              {a.email === COMPANY_FROM && a.id !== 'env' && (
+                <label className="sender-switch">
+                  <span className="sub">Send as</span>
+                  <select value={SENDER_NAMES.includes(a.display_name) ? a.display_name : ''} disabled={pending}
+                    onChange={(e) => changeSender(a, e.target.value)} aria-label="Sender name">
+                    {!SENDER_NAMES.includes(a.display_name) && <option value="">{a.display_name || 'Choose a name'}</option>}
+                    {SENDER_NAMES.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+              )}
               {a.id !== 'env' && <button type="button" className="link-btn small" disabled={pending} onClick={() => remove(a)}>Remove</button>}
             </li>
           ))}
