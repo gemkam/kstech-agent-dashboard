@@ -3480,6 +3480,18 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
     setAnalyzing(false)
   }
+  // Country changed: analyse the resume again for that country, so the company types fit it
+  const triedFor = useRef('')
+  useEffect(() => {
+    const a = attachment
+    if (!a?.url || a.kind !== 'resume' || analyzing || disabled) return
+    const done = a.analysis?.forCountry
+    if (!done || done === country) return
+    const key = `${a.url}|${country}`
+    if (triedFor.current === key) return
+    triedFor.current = key
+    analyze(a)
+  }, [country, attachment?.url, attachment?.analysis?.forCountry]) // eslint-disable-line react-hooks/exhaustive-deps
   const an = attachment?.analysis
   const targets = an?.targets || []
   const setTargets = (list) => onChange({ ...attachment, analysis: { ...(an || {}), targets: list } })
@@ -3638,7 +3650,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           {an.forCountry === country && an.fixes?.length > 0 && (
             <ul className="sub">{an.fixes.map((f) => <li key={f}>{f}</li>)}</ul>
           )}
-          {an.forCountry && an.forCountry !== country && <p className="sub">Country changed. Tap Analyze again for {target.name} advice.</p>}
+          {an.forCountry && an.forCountry !== country && <p className="sub">Updating for {target.name}...</p>}
           {attachment.converted && <p className="file-status file-status-done">✓ Converted to {attachment.converted.format} ({attachment.name})</p>}
           {converting
             ? <p className="file-status file-status-busy">⏳ Converting to {targetFormat?.label || 'ATS'} format...</p>
