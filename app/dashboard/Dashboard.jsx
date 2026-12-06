@@ -834,13 +834,17 @@ export default function Dashboard({
   }
 
   const [tab, setTab] = useState('home')
+  // the open page is kept in the address (#approve) and in this browser tab's memory,
+  // so a refresh or a sign-in check never throws you back to Home
   useEffect(() => {
-    const h = window.location.hash.slice(1)
+    let h = window.location.hash.slice(1)
+    if (!APP_TABS.some((t) => t.key === h)) { try { h = sessionStorage.getItem('kst-tab') || '' } catch { h = '' } }
     if (APP_TABS.some((t) => t.key === h)) setTab(h)
   }, [])
   function goTab(k) {
     setTab(k)
     try { window.history.replaceState(null, '', `#${k}`) } catch {}
+    try { sessionStorage.setItem('kst-tab', k) } catch {}
     window.scrollTo(0, 0)
   }
 
@@ -2160,7 +2164,7 @@ function SearchGroups({ groups, render, actions, defaultOpen = 0 }) {
     <>
       {groups.length > 1 && (
         <div className="search-chips" aria-label="Searches">
-          <span className="sub">{groups.length} searches:</span>
+          <span className="sub">{groups.length} searches. Tap one to open it and read its emails:</span>
           {groups.map((gr) => (
             <button key={gr.key} type="button" className="search-chip" onClick={() => jump(gr)}>
               Search {gr.num} · {gr.country} <span className="count">{onePerLead(gr.items).length}</span>
@@ -2176,7 +2180,7 @@ function SearchGroups({ groups, render, actions, defaultOpen = 0 }) {
               <span className="search-group-title">{o ? '▾' : '▸'} Search {gr.num}: {gr.country} <span className="count">{onePerLead(gr.items).length}</span></span>
               <span className="sub">{gr.at ? fmtDateTime(gr.at) : 'Date not known'}{gr.title ? ` · ${gr.title}` : gr.old ? ' · older search' : ''}</span>
             </button>
-            {o && (<>{actions?.(gr)}{render(gr)}</>)}
+            {o && (<>{render(gr)}{actions?.(gr)}</>)}
           </div>
         )
       })}
