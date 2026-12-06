@@ -527,6 +527,45 @@ export async function rewriteFileEmails({ clientId, attachment }) {
   return { ok: true, done, wrong }
 }
 
+// Admin: turn one WhatsApp sales draft (written by mistake in a resume search) into a resume email:
+// find the company's email for a resume (HR / GM), then write the cover letter with the resume attached.
+export async function rescueToResume({ id, attachment }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can do this.' }
+  const file = cleanAttachment(attachment)
+  if (!file || file.kind !== 'resume') return { error: 'Pick your resume on Find jobs first.' }
+  const { data: o } = await supabase.from('outreach')
+    .select('id, client_id, status, channel, file_kind, lead_id, leads(id, business_name, website, area, phone, email, category, suggested_service)')
+    .eq('id', id).single()
+  if (!o || o.status !== 'draft' || o.channel !== 'whatsapp' || o.file_kind) return { skip: true }
+  const l = o.leads || {}
+  // country from the phone code (Dubai +971 etc.), else Oman
+  const { COUNTRIES } = await import('@/lib/countries')
+  const d = String(l.phone || '').split(/[;,/|]/)[0].replace(/[^\d+]/g, '')
+  const intl = /^(\+|00)/.test(d) ? d.replace(/^(\+|00)/, '') : ''
+  const c = intl ? [...COUNTRIES].sort((a, b) => String(b.dial).length - String(a.dial).length).find((x) => x.dial && intl.startsWith(String(x.dial))) : null
+  let email = l.email
+  let r = null
+  if (!email) {
+    const { findEmail } = await import('@/lib/emailFinder')
+    try { r = await findEmail({ name: l.business_name, website: l.website || null, area: l.area || '', role: 'resume', country: c?.code || 'OM' }) } catch { r = null }
+    email = r?.email ? String(r.email).toLowerCase() : null
+  }
+  if (!email) return { none: true }
+  if (!l.email) {
+    await supabase.from('leads').update({ email, email_source: clean([r?.contact ? `${r.contact} email` : null, r?.how, r?.from].filter(Boolean).join(': '), 300), updated_at: new Date().toISOString() }).eq('id', l.id)
+  }
+  const { contactOf } = await import('@/lib/emailFinder')
+  const msg = fileMessage({ file, name: l.business_name, contact: contactOf(email), type: String(l.category || '').replace(/_/g, ' '), why: l.suggested_service })
+  const { error } = await supabase.from('outreach').update({
+    channel: 'email', subject: msg.subject, message_draft: msg.body,
+    attachment_url: file.url, attachment_name: file.fileName, sender_name: file.person || null, file_kind: 'resume', candidate_id: file.candidateId || null,
+  }).eq('id', o.id).eq('status', 'draft')
+  if (error) return { error: 'Could not save the new email.' }
+  revalidatePath('/dashboard')
+  return { ok: true, email }
+}
+
 // Client (or admin): after sending an approved email from their own mailbox, record it
 export async function clientMarkSent({ id }) {
   const supabase = createClient()

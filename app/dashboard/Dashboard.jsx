@@ -22,6 +22,7 @@ import {
   updateLead,
   signOut,
   reviewOutreach,
+  rescueToResume,
   markSent,
   sendEmailNow,
   mailReady,
@@ -2245,6 +2246,30 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
     setGroupMsg(`${what}: ${list.length - failed} ${action === 'approve' ? 'approved' : 'rejected'}${failed ? `, ${failed} failed (try again)` : ''}.`)
     router.refresh()
   }
+  // WhatsApp sales drafts written by mistake in a resume search: find each company's email and make it a resume email
+  const waDrafts = drafts.filter((o) => o.channel === 'whatsapp' && !o.file_kind)
+  const resumeReady = files.resume?.url && files.resume?.analysis && !files.resume.analysis.error
+  const [rescue, setRescue] = useState({ busy: false, done: 0, total: 0, ok: 0, none: 0, msg: '' })
+  async function rescueAll() {
+    const list = [...waDrafts]
+    if (!list.length || !window.confirm(`Find an email for each of these ${list.length} companies and turn their messages into resume cover letters with your resume attached? Nothing is sent: they come back here for your approval.`)) return
+    let ok = 0, none = 0, done = 0
+    setRescue({ busy: true, done: 0, total: list.length, ok: 0, none: 0, msg: '' })
+    let next = 0
+    const worker = async () => {
+      while (next < list.length) {
+        const o = list[next++]
+        let r
+        try { r = await rescueToResume({ id: o.id, attachment: { ...files.resume, kind: 'resume' } }) } catch { r = { none: true } }
+        if (r?.ok) ok++; else none++
+        done++
+        setRescue((x) => ({ ...x, done, ok, none }))
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+    setRescue({ busy: false, done, total: list.length, ok, none, msg: `${ok} turned into resume emails with your resume attached. ${none ? `${none} have no email anywhere, so they stay as WhatsApp (you can visit or call them).` : ''}` })
+    router.refresh()
+  }
   const fileEmails = [...drafts, ...approved].filter((o) => o.channel === 'email' && (o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')))
   function rewrite() {
     setRwMsg('')
@@ -2288,6 +2313,18 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
           </span>
         )}
       </div>
+      {isAdmin && !isDemo && waDrafts.length > 0 && (
+        <div className="rewrite-box">
+          {resumeReady ? (
+            <button className="btn btn-quiet" disabled={rescue.busy} onClick={rescueAll}>
+              {rescue.busy ? `Finding emails: ${rescue.done} of ${rescue.total} (${rescue.ok} done)` : `Turn ${waDrafts.length} WhatsApp messages into resume emails`}
+            </button>
+          ) : (
+            <p className="sub">To turn the {waDrafts.length} WhatsApp messages into resume emails, pick your resume on Find jobs first.</p>
+          )}
+          {rescue.msg && <p className="ok" role="status">{rescue.msg}</p>}
+        </div>
+      )}
       {isAdmin && !isDemo && fileEmails.length > 0 && (
         <div className="rewrite-box">
           {['resume', 'portfolio'].some((k) => files[k]?.analysis && !files[k].analysis.error) ? (

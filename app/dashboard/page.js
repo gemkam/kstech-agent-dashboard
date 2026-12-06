@@ -4,6 +4,8 @@ import { signOut } from '../actions'
 import Dashboard from './Dashboard'
 
 export const dynamic = 'force-dynamic'
+// finding a company's email can take a while (used by Turn WhatsApp drafts into resume emails)
+export const maxDuration = 60
 
 export default async function DashboardPage({ searchParams }) {
   const supabase = createClient()
