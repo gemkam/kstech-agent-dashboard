@@ -3434,7 +3434,12 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'convert', url: src.url, country }) })
       const d = await res.json().catch(() => ({}))
       if (!res.ok || d.error) throw new Error(d.error || `HTTP ${res.status}`)
-      onChange({ ...attachment, url: d.url, name: d.name, path: d.path, original: src, converted: { code: d.code, country: d.country, format: d.format } })
+      // fill any empty email boxes (name, phone, location) from what the converter read
+      const an0 = attachment.analysis || {}
+      const analysis = attachment.analysis && !an0.error
+        ? { ...an0, person: an0.person || d.person || '', phone: an0.phone || d.phone || '', location: an0.location || d.location || '' }
+        : attachment.analysis
+      onChange({ ...attachment, analysis, url: d.url, name: d.name, path: d.path, original: src, converted: { code: d.code, country: d.country, format: d.format } })
       setMsg(`Converted to ${d.format}. This new PDF is now attached to the emails.`)
     } catch (e) { setMsg(`Convert failed: ${String(e?.message || 'try again').slice(0, 160)}`) }
     setConverting(false)
