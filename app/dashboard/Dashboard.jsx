@@ -433,7 +433,7 @@ export default function Dashboard({
     const cName = countryOf(cc).name
     const phoneOk = (p) => abroad ? phoneInCountry(p, cc) : lib.omanPhoneOk(p)
     const q = lib.parseQuery(text)
-    const dist = q.km ?? km ?? 0
+    const dist = q.km ?? (abroad ? 500 : km) ?? 0  // outside Oman: a wide area around the main city, the distance setting is off
     if (q.km != null && RADIUS_OPTIONS.includes(q.km)) setRadius(q.km)
     searchCtrl.current?.abort()
     const ctrl = new AbortController()
@@ -1890,6 +1890,7 @@ function AnimatedNumber({ value }) {
 }
 
 function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSearch, running, step, progress, latestRun, place, radius, radiusNote, onRadius, showRadius, calm, focus, leadsWanted, onLeadsWanted, onStop, attachment, onAttachment, files, fileKind, onFileKind, country = DEFAULT_COUNTRY, onCountry }) {
+  const abroad = !!onCountry && country !== DEFAULT_COUNTRY
   const router = useRouter()
   const [locating, setLocating] = useState(false)
   const [locNote, setLocNote] = useState('')
@@ -1944,6 +1945,7 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
               ? `Last run ${fmtDate(latestRun.finished_at)}: ${latestRun.summary || 'completed'}`
               : 'Ready to start'}
         </p>
+        {/* outside Oman the distance, location and area controls do not apply */}
         {showRadius && <div className="agent-place-row">
           <span className="agent-place">
             <svg viewBox="0 0 24 24" aria-hidden="true" className="pin">
@@ -1953,12 +1955,12 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
             {place ? place.label : client.is_demo ? 'Your location' : client.base_area || 'Your service area'}
           </span>
           {!isDemo && (
-            <button type="button" className="btn btn-plain loc-btn" onClick={useMyLocation} disabled={locating || running}>
+            <button type="button" className="btn btn-plain loc-btn" onClick={useMyLocation} disabled={locating || running || abroad}>
               {locating ? 'Finding you...' : client.base_area ? 'Update location' : 'Use my location'}
             </button>
           )}
           {!isDemo && !typing && (
-            <button type="button" className="btn btn-plain loc-btn" onClick={() => { setTyping(true); setAreaText('') }} disabled={running}>
+            <button type="button" className="btn btn-plain loc-btn" onClick={() => { setTyping(true); setAreaText('') }} disabled={running || abroad}>
               Type area
             </button>
           )}
@@ -1985,8 +1987,9 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
           )}
           <label className="radius">
             <span className="sr-only">Search distance</span>
-            <select value={radius} onChange={(e) => onRadius(Number(e.target.value))} disabled={running && isDemo}>
-              {RADIUS_OPTIONS.map((km) => (
+            <select value={radius} onChange={(e) => onRadius(Number(e.target.value))} disabled={(running && isDemo) || abroad} title={abroad ? 'Distance works only for Oman' : undefined}>
+              {abroad && <option value={radius}>Whole country</option>}
+              {!abroad && RADIUS_OPTIONS.map((km) => (
                 <option key={km} value={km}>{km} km</option>
               ))}
             </select>
@@ -2009,7 +2012,7 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
           )}
         </div>}
         {onCountry && country !== DEFAULT_COUNTRY && <p className="radius-note">Searching in {countryOf(country).name}. Type a city in the search (e.g. near Toronto), or the agent starts from {countryOf(country).city} and widens across the country.</p>}
-        {showRadius && radiusNote && <p className="radius-note">{radiusNote}</p>}
+        {showRadius && !abroad && radiusNote && <p className="radius-note">{radiusNote}</p>}
         {locNote && <p className="radius-note">{locNote}</p>}
         {progress !== null && (
           <span className="agent-progress" aria-hidden="true">
@@ -3595,7 +3598,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     setMsg('Removed. Searches go back to normal leads.')
   }
 
-  const who = kind === 'resume' ? 'HR first, then the general manager or administrator' : 'the general manager or administrator (not HR)'
+  const who = kind === 'resume' ? 'a named person or a manager (HR manager, general manager, principal, IT manager); never info@, careers@ or hr@ inboxes' : 'the general manager or administrator (not HR)'
   return (
     <div className="search-help portfolio-box">
       <span className="sub"><strong>Portfolio</strong>: your resume and your company profile, kept separately. Pick which one to send with this search.</span>
