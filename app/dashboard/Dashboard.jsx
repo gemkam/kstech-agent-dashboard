@@ -697,12 +697,15 @@ export default function Dashboard({
           items = list
         }
       }
+      // businesses with no email are not shown at all (the agent only works by email)
+      let noEmail = 0
+      if (!isDemo) { const withMail = items.filter((b) => b.email); noEmail = items.length - withMail.length; items = withMail }
       const expanded = usedKm !== dist
       if (!isDemo && isAdmin && !signal.aborted) await markSeen({ clientId: client.id, items: [...items, ...remember].map((b) => ({ name: b.name, email: b.email })) })
 
       const stopped = signal.aborted
       const sizedItems = items.map((b) => ({ ...b, size: b.size || estimateSize(b, items) }))
-      setLive({ status: 'done', items: sizedItems, bigSkipped, where, fileKind: isDemo ? null : attachment?.kind || null, label: q.label, km: usedKm, near: point.label, stopped, runId, searchLabel, expandedFrom: expanded ? dist : null, wanted: MIN_LEADS, totalFound, startedAt, endedAt: Date.now() })
+      setLive({ status: 'done', items: sizedItems, bigSkipped, noEmail, where, fileKind: isDemo ? null : attachment?.kind || null, label: q.label, km: usedKm, near: point.label, stopped, runId, searchLabel, expandedFrom: expanded ? dist : null, wanted: MIN_LEADS, totalFound, startedAt, endedAt: Date.now() })
       await finish(`${stopped ? 'Stopped early. ' : ''}Found ${items.length} ${q.label} near ${point.label} (${usedKm} km${expanded ? `, widened from ${dist} km` : ''})`)
       return items.length
     } catch (e) {
@@ -3347,6 +3350,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
       {live.status === 'done' && live.fileKind === 'portfolio' && (
         <p className="muted small">Portfolio emails go only to micro and small companies (1 to 50 staff), which usually have no IT department.{live.bigSkipped ? ` ${live.bigSkipped} medium or large companies were left out.` : ''} Sizes are estimates from the listings (name, chain, branches, reviews, website, email).</p>
       )}
+      {live.status === 'done' && live.noEmail > 0 && <p className="muted small">{live.noEmail} businesses had no email, so they are not shown.</p>}
       {live.stopped && <p className="muted small">Search stopped. Showing the {live.items.length} found before you stopped it.</p>}
       {live.status === 'done' && live.items.length === 0 && (
         <p className="empty">No listed {live.label || 'businesses'} found here. Try a bigger distance, e.g. +20 km.</p>
