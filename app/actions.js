@@ -869,10 +869,17 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     // A proper cover letter: purpose, experience, fit for this employer, availability, request for interview
     // the field from the headline: "IT operations and infrastructure professional" -> "IT operations and infrastructure"
     const field = head.replace(/^(an?|the)\s+/i, '').replace(/\s+(professional|specialist|expert|practitioner|leader|manager|consultant)s?$/i, '').trim()
-    const role = field ? `a role in ${field}` : 'a suitable position'
+    // Program or project manager resumes apply as "IT Operations / Program Manager" and get a delivery paragraph
+    const pm = /\b(program|programme|project)\s+manag/i.test(`${file.headline || ''} ${(file.highlights || []).join(' ')}`)
+    const title = pm ? 'IT Operations / Program Manager' : (field ? field.replace(/^./, (c) => c.toUpperCase()) : '')
+    const role = pm ? 'an IT Operations or Program Manager position' : (field ? `a role in ${field}` : 'a suitable position')
+    const delivery = pm
+      ? 'As a program manager, I plan and lead rollouts from start to finish: requirements gathering, phased delivery around fixed deadlines, risk and fallback planning, vendor coordination, testing, go-live and user training. Every task has a clear owner, and progress is tracked and reported daily.'
+      : ''
+    const intro = pm ? 'an IT operations and program management professional' : aHead
     const opening = pickFor(name, [
-      `I am writing to apply for ${role} at ${name}. ${who ? `I am ${who}` : 'I am'}${aHead ? `, ${aHead}` : ''}, and I would welcome the opportunity to contribute to your team, whether through a current vacancy or a future opening.`,
-      `Please accept this letter as my application for ${role} at ${name}. ${who ? `I am ${who}` : 'I am'}${aHead ? `, ${aHead}` : ''}, and I am keen to bring my experience to your organisation in a current or upcoming position.`,
+      `I am writing to apply for ${role} at ${name}. ${who ? `I am ${who}` : 'I am'}${intro ? `, ${intro}` : ''}, and I would welcome the opportunity to contribute to your team, whether through a current vacancy or a future opening.`,
+      `Please accept this letter as my application for ${role} at ${name}. ${who ? `I am ${who}` : 'I am'}${intro ? `, ${intro}` : ''}, and I am keen to bring my experience to your organisation in a current or upcoming position.`,
     ])
     const experience = snapshot
       ? `Some highlights of my background: ${snapshot}`
@@ -883,15 +890,15 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
         `I understand that ${kindOf} such as ${name} depends on ${reason}. My background has prepared me well for this, and I would bring reliability, ownership and a calm approach to your team.`,
       ])
       : `I have followed the work of ${name} with interest, and I am confident that my experience, reliability and commitment would make a positive contribution to your team.`
-    const avail = 'I am available to join at short notice and I am comfortable working with diverse, multinational teams.'
+    const avail = 'I am available to join immediately, and I am comfortable working with diverse, multinational teams.'
     const cv = attached ? 'My CV is attached for your review.' : `My CV is available here for your review:\n${file.url}`
     const ask = pickFor(name + 'ask', [
       'I would welcome the opportunity to discuss how I can support your team, at a time convenient for you.',
       'I would be grateful for the opportunity of an interview, in person or online, at your convenience.',
     ])
     return {
-      subject: `Job Application${field ? `: ${field.replace(/^./, (c) => c.toUpperCase())}` : ''}${who ? ` | ${who}` : ''}`.slice(0, 190),
-      body: [`${dear},`, opening, experience, fit, avail, `${cv} ${ask}`, 'Thank you for your time and consideration.', sign].filter(Boolean).join('\n\n'),
+      subject: `Job Application${title ? `: ${title}` : ''}${who ? ` | ${who}` : ''}`.slice(0, 190),
+      body: [`${dear},`, opening, experience, delivery, fit, avail, `${cv} ${ask}`, 'Thank you for your time and consideration.', sign].filter(Boolean).join('\n\n'),
       short: `Good day. ${who ? `I am ${who}${aHead ? `, ${aHead}` : ''}, and ` : ''}I am applying for ${role} at ${name}. My CV is here:\n${file.url}\n\n${sign.replace('Best regards,\n', '')}`,
     }
   }
