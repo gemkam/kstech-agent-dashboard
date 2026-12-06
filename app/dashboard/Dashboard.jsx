@@ -1208,9 +1208,13 @@ export default function Dashboard({
     if (key === 'home') return dueFollowups.length || null
     return null
   }
-  const current = APP_TABS.find((t) => t.key === tab) || APP_TABS[0]
+  // Find tab: "Find jobs" while the resume is picked, "Find customers" for the company profile
+  const findJobs = !isDemo && fileKind === 'resume'
+  const tabs = APP_TABS.map((t) => (t.key === 'find' && findJobs
+    ? { ...t, label: 'Find jobs', hint: 'Upload your resume, pick company types and area, then start a search' } : t))
+  const current = tabs.find((t) => t.key === tab) || tabs[0]
 
-  const navItems = (cls) => APP_TABS.map((t) => {
+  const navItems = (cls) => tabs.map((t) => {
     const n = badgeFor(t.key)
     return (
       <button key={t.key} type="button" className={tab === t.key ? `${cls} on` : cls}
