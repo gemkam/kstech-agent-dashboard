@@ -868,7 +868,9 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     const sign = ['Best regards,', who || '[Your full name]', file.phone ? `Mobile: ${noDash(file.phone)}` : 'Mobile: [your mobile number]', file.location ? `Location: ${noDash(file.location)}` : 'Location: [your city, country]'].join('\n')
     // A proper cover letter: purpose, experience, fit for this employer, availability, request for interview
     // the field from the headline: "IT operations and infrastructure professional" -> "IT operations and infrastructure"
-    const city = noDash(String(file.location || '').split(',')[0]).trim() || (file.candidateId ? '' : 'Muscat')
+    // your own resume always says Muscat (the file says "Al Khuwair, Muscat, Oman"); a candidate's uses the city before the country
+    const parts = String(file.location || '').split(',').map((x) => x.trim()).filter(Boolean)
+    const city = !file.candidateId ? 'Muscat' : noDash(parts.length > 1 ? parts[parts.length - 2] : parts[0] || '')
     const field = head.replace(/^(an?|the)\s+/i, '').replace(/\s+(professional|specialist|expert|practitioner|leader|manager|consultant)s?$/i, '').trim()
     // Program or project manager resumes apply as "IT Operations / Program Manager" and get a delivery paragraph
     const pm = /\b(program|programme|project)\s+manag/i.test(`${file.headline || ''} ${(file.highlights || []).join(' ')}`)
