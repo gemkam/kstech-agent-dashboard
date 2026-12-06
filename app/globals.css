@@ -1124,3 +1124,9 @@ h2 { font-size: 1.15rem; }
 .install-head img { border-radius: 12px; }
 .install-card ol { padding-left: 1.2rem; margin: 0 0 1rem; display: grid; gap: 0.45rem; font-size: 0.9rem; }
 .install-card .btn { width: 100%; justify-content: center; }
+
+/* Approvals grouped by search */
+.search-group { border: 1px solid var(--line, rgba(0,0,0,0.12)); border-radius: 14px; padding: 0.6rem 0.8rem; margin-bottom: 0.9rem; }
+.search-group-head { all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 0.2rem; width: 100%; padding: 0.3rem 0; }
+.search-group-title { font-weight: 700; font-size: 1.05rem; }
+.search-group-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0 0.8rem; }

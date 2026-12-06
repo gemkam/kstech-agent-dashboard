@@ -439,7 +439,7 @@ export default function Dashboard({
     const ctrl = new AbortController()
     searchCtrl.current = ctrl
     const signal = ctrl.signal
-    const searchLabel = `${q.label[0].toUpperCase() + q.label.slice(1)}${q.place ? ` near ${q.place}` : ''}${dist ? ` +${dist} km` : ''}`
+    const searchLabel = `${cName}: ${q.label[0].toUpperCase() + q.label.slice(1)}${q.place ? ` near ${q.place}` : ''}${dist ? ` +${dist} km` : ''}`
     const startedAt = Date.now()
     setLive({ status: 'loading', items: [], where: q.place || here?.label || client.base_area || 'your area', label: q.label, km: dist, startedAt })
 
@@ -2075,6 +2075,40 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
 }
 
 
+// Which country a search was in: from its label ("UAE: ..."), else the lead's phone code, else Oman
+function searchCountry(lead) {
+  const label = String(lead?.search_label || '')
+  const byLabel = COUNTRIES.find((c) => label.startsWith(`${c.name}:`))
+  if (byLabel) return byLabel.name
+  const ph = String(lead?.phone || '').split(/[;,/|]| or /i)[0].replace(/[^\d+]/g, '')
+  if (/^(\+|00)/.test(ph)) {
+    const d = ph.replace(/^(\+|00)/, '')
+    const hit = [...COUNTRIES].sort((a, b) => String(b.dial).length - String(a.dial).length).find((c) => c.dial && d.startsWith(String(c.dial)))
+    if (hit) return hit.name
+  }
+  return countryOf(DEFAULT_COUNTRY).name
+}
+function fmtDateTime(value) {
+  if (!value) return ''
+  const d = new Date(value)
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true })}`
+}
+// Drafts grouped by the search that found them, oldest search = Search 1, newest shown first
+function groupBySearch(drafts, leadById) {
+  const g = {}
+  for (const o of drafts) {
+    const l = leadById[o.lead_id]
+    const key = l?.search_run_id || l?.search_label || 'other'
+    const grp = (g[key] ||= { key, label: l?.search_label || 'Other emails', country: l ? searchCountry(l) : '', at: l?.created_at || o.created_at, items: [] })
+    grp.items.push(o)
+    const t = l?.created_at || o.created_at
+    if (t && (!grp.at || t < grp.at)) grp.at = t
+  }
+  const list = Object.values(g).sort((a, b) => String(a.at).localeCompare(String(b.at)))
+  list.forEach((x, i) => { x.num = i + 1; x.title = String(x.label).replace(/^[^:]{2,40}:\s*/, '') })
+  return list.reverse()
+}
+
 function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, onRejectAll, isDemo, focus, clientId, files = {}, onRewritten, tab, onTab, tabCounts = {}, tabApproved = {} }) {
   // re-read connected Gmail accounts each time Approvals opens, so Send now shows right after connecting
   useEffect(() => { if (isAdmin && !isDemo) reloadMail() }, [isAdmin, isDemo])
@@ -2109,6 +2143,27 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
     }
     setSendingAll(false)
     setBulkMsg(`${ok} sent${failed ? `, ${failed} not sent (reason shown on each)` : ''}${stopRef.current ? '. Stopped.' : '.'}`)
+    router.refresh()
+  }
+  // one box per search, each can be opened, approved or rejected on its own
+  const groups = useMemo(() => groupBySearch(drafts, leadById), [drafts, leadById])
+  const [openGroups, setOpenGroups] = useState({})
+  const isOpen = (gr, i) => openGroups[gr.key] ?? (i === 0)
+  const [groupBusy, setGroupBusy] = useState('')
+  const [groupMsg, setGroupMsg] = useState('')
+  async function actOnGroup(gr, action) {
+    const list = action === 'approve' ? onePerLead(gr.items) : gr.items
+    const what = `Search ${gr.num} (${gr.country}, ${fmtDateTime(gr.at)})`
+    if (!window.confirm(`${action === 'approve' ? 'Approve' : 'Reject'} ${onePerLead(gr.items).length} emails from ${what}?`)) return
+    setGroupBusy(gr.key); setGroupMsg('')
+    let failed = 0
+    for (const o of list) {
+      let r
+      try { r = await reviewOutreach({ id: o.id, action }) } catch { r = { error: 'network' } }
+      if (r?.error && r.error !== 'This email was already reviewed.') failed++
+    }
+    setGroupBusy('')
+    setGroupMsg(`${what}: ${list.length - failed} ${action === 'approve' ? 'approved' : 'rejected'}${failed ? `, ${failed} failed (try again)` : ''}.`)
     router.refresh()
   }
   const fileEmails = [...drafts, ...approved].filter((o) => o.channel === 'email' && (o.file_kind || /\/portfolios\/|\[your name\]|Please find (my CV|our company profile)/.test(o.message_draft || '')))
@@ -2192,11 +2247,41 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
       {drafts.length === 0 && approved.length === 0 ? (
         <p className="empty">No emails to review. When the agent writes new emails, they appear here before anything is sent.</p>
       ) : (
-        <ul className="drafts">
-          {drafts.map((o) => (
-            <DraftCard key={o.id} o={o} lead={leadById[o.lead_id]} onOpen={onOpen} />
-          ))}
-        </ul>
+        <>
+          {groupMsg && <p className="sub" role="status">{groupMsg}</p>}
+          {groups.map((gr, i) => {
+            const n = onePerLead(gr.items).length
+            const open = isOpen(gr, i)
+            return (
+              <div key={gr.key} className="search-group">
+                <button type="button" className="search-group-head" aria-expanded={open}
+                  onClick={() => setOpenGroups((m) => ({ ...m, [gr.key]: !open }))}>
+                  <span className="search-group-title">{open ? '▾' : '▸'} Search {gr.num}: {gr.country} <span className="count">{n}</span></span>
+                  <span className="sub">{fmtDateTime(gr.at)}{gr.title ? ` · ${gr.title}` : ''}</span>
+                </button>
+                {open && (
+                  <>
+                    {n > 0 && (
+                      <div className="search-group-actions">
+                        <button type="button" className="btn btn-quiet" disabled={Boolean(groupBusy)} onClick={() => actOnGroup(gr, 'approve')}>
+                          {groupBusy === gr.key ? 'Working...' : `Approve this search (${n})`}
+                        </button>
+                        <button type="button" className="btn btn-plain" disabled={Boolean(groupBusy)} onClick={() => actOnGroup(gr, 'reject')}>
+                          Reject this search
+                        </button>
+                      </div>
+                    )}
+                    <ul className="drafts">
+                      {gr.items.map((o) => (
+                        <DraftCard key={o.id} o={o} lead={leadById[o.lead_id]} onOpen={onOpen} />
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )
+          })}
+        </>
       )}
     </section>
   )
