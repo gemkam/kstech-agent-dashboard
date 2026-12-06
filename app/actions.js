@@ -955,7 +955,7 @@ function audienceMessage({ sender, audienceFor, name, offer }) {
     'manpower and recruitment': 'manpower and recruitment company', 'pest control': 'pest control company',
     'office furniture': 'office furniture company', 'corporate catering': 'catering company', 'IT and CCTV': 'IT and CCTV company',
     'printing and signage': 'printing and signage company', 'facility management and cleaning': 'facility management company' }[audienceFor] || 'company'
-  return `Good day. We are ${sender}, a Muscat-based ${what}. Many companies like ${name} work with us for ${String(offer || '').toLowerCase().replace(/\.$/, '')}. We offer corporate rates and one point of contact for your team.\nCould we send you our company profile and rates?`
+  return `Good day. We are ${sender}, a Muscat-based ${what}. Many companies like ${name} work with us for ${String(offer || '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()).replace(/\.$/, '')}. We offer corporate rates and one point of contact for your team.\nCould we send you our company profile and rates?`
 }
 
 function templateMessage({ service, name, type, area, hasWebsite, ref, lang }) {
@@ -1034,10 +1034,10 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
   const cc = /^[A-Z]{2}$/.test(String(country || '')) ? country : 'OM'
   const phoneOk = (ph) => cc === 'OM' ? omanOk(ph) : phoneInCountry(ph, cc)
   const list = (Array.isArray(items) ? items.slice(0, 300) : []).filter((b) => phoneOk(b?.phone) && phoneOk(b?.whatsapp) && !NEVER_LEAD.test(`${b?.name || ''} ${b?.website || ''} ${b?.email || ''}`))
-  let added = 0, drafts = 0, dup = 0, blocked = 0
+  let added = 0, drafts = 0, dup = 0, blocked = 0, noFile = 0
   const { data: client } = await supabase.from('clients').select('name, slug').eq('id', clientId).single()
   // KS Tech's own account searching for another company: leave the sender for you to fill in before approving
-  const sender = !client || client.slug === 'kstech' ? '[company name]' : client.name
+  const sender = !client || client.slug === 'kstech' ? 'KS TECH LLC' : client.name
   // another candidate's CV went to this company in the last 7 days: no email for this one
   const taken = { emails: new Set(), names: new Set() }
   if (file?.candidateId) {
@@ -1082,8 +1082,8 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     if (!withDrafts) continue
     if (lead.do_not_contact) { blocked++; continue }
     // email first when one was found, otherwise WhatsApp
-    const channel = row.email ? 'email' : row.phone ? 'whatsapp' : null
-    if (!channel) continue
+    const channel = row.email ? 'email' : row.phone && !file ? 'whatsapp' : null
+    if (!channel) { if (file) noFile++; continue }
     if (file && file.candidateId && (taken.emails.has(String(row.email || '').toLowerCase()) || taken.names.has(name.toLowerCase().trim()))) { gap++; continue }
     if (file) {
       // Resume or company portfolio: one email (or WhatsApp if no email) with the file link
@@ -1117,6 +1117,9 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
       if (!fErr) drafts++
       continue
     }
+    // Resume / portfolio search: only an email with the file attached. Never a sales message,
+    // and never WhatsApp (it cannot carry the file). The lead stays saved for a visit or a call.
+    if (/^your (resume|portfolio)$/.test(String(b.audienceFor || ''))) { noFile++; continue }
     const langs = b.audienceFor ? ['en'] : /pakistan|lahori|karachi|kolachi|peshawari|multani/i.test(`${name} ${b.cuisine || ''}`) ? ['en', 'ur'] : ['en']
     for (const lang of langs) {
       const { error: dErr } = await supabase.from('outreach').insert({
@@ -1138,7 +1141,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     })
   }
   revalidatePath('/dashboard')
-  return { ok: true, added, drafts, dup, blocked, gap }
+  return { ok: true, added, drafts, dup, blocked, gap, noFile }
 }
 
 // Admin: write a message draft for a lead (goes to the client for approval)

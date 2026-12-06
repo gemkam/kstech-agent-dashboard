@@ -3297,7 +3297,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
       const file = attachment && live.fileKind === attachment.kind ? attachment : null
       const res = await addFoundLeads({ clientId, service, items: pickedList.map(({ tags, ...b }) => b), withDrafts, searchedNear: live.near || live.where, runId: live.runId || null, searchLabel: live.searchLabel || null, attachment: file, country })
       if (res?.error) { setMsg(res.error); return }
-      setMsg(`Saved ${res.added} lead${res.added === 1 ? '' : 's'}${res.drafts ? ` and ${res.drafts} draft${res.drafts === 1 ? '' : 's'} for approval` : ''}${res.dup ? `. ${res.dup} look like duplicates, check the tags` : ''}${res.gap ? `. ${res.gap} skipped: another candidate's CV went there in the last 7 days` : ''}.`)
+      setMsg(`Saved ${res.added} lead${res.added === 1 ? '' : 's'}${res.drafts ? ` and ${res.drafts} draft${res.drafts === 1 ? '' : 's'} for approval` : ''}${res.dup ? `. ${res.dup} look like duplicates, check the tags` : ''}${res.gap ? `. ${res.gap} skipped: another candidate's CV went there in the last 7 days` : ''}${res.noFile ? `. ${res.noFile} have no email, so no message was written (kept as leads for a visit or call)` : ''}.`)
       setPicked({})
       onSaved()
     })
