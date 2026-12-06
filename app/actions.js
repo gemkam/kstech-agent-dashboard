@@ -1121,8 +1121,9 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     if (!withDrafts) continue
     if (lead.do_not_contact) { blocked++; continue }
     // email first when one was found, otherwise WhatsApp
-    const channel = row.email ? 'email' : row.phone && !file ? 'whatsapp' : null
-    if (!channel) { if (file) noFile++; continue }
+    // email only: a business without an email never gets a message (no WhatsApp drafts)
+    const channel = row.email ? 'email' : null
+    if (!channel) { noFile++; continue }
     if (file && file.candidateId && (taken.emails.has(String(row.email || '').toLowerCase()) || taken.names.has(name.toLowerCase().trim()))) { gap++; continue }
     if (file) {
       // Resume or company portfolio: one email (or WhatsApp if no email) with the file link

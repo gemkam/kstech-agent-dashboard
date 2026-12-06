@@ -3599,7 +3599,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
             <input type="checkbox" checked={withDrafts} onChange={(e) => setWithDrafts(e.target.checked)} />
             <span>{attachment && live.fileKind === attachment.kind
               ? `Also write an email for each with your ${attachment.kind === 'resume' ? 'resume' : 'company portfolio'} link (${attachment.name}). You approve them before anything is sent.`
-              : 'Also write a first message for each (WhatsApp if a phone is listed, else email). You approve them before anything is sent.'}</span>
+              : 'Also write a first email for each. You approve them before anything is sent.'}</span>
           </label>
           <div className="edit-actions">
             <button className="btn btn-brass" onClick={save} disabled={pending || pickedList.length === 0}>
