@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { phoneInCountry } from '@/lib/countries'
 
 // Never saved as leads (Kamran's own list): HCT / UTAS and IBDAA school
 const NEVER_LEAD = /higher college of technology|\bhct\b|\butas\b|university of technology and applied sciences|\bibdaa?\b|الكلية التقنية العليا|جامعة التقنية والعلوم التطبيقية|إبداع|ابداع/i
@@ -1023,13 +1024,16 @@ export async function clearLeads({ clientId, service }) {
 }
 
 // Admin: save businesses from the live search as leads, optionally with ready-made drafts
-export async function addFoundLeads({ clientId, service, items, withDrafts, searchedNear, runId, searchLabel, attachment }) {
+export async function addFoundLeads({ clientId, service, items, withDrafts, searchedNear, runId, searchLabel, attachment, country }) {
   const supabase = createClient()
   const file = cleanAttachment(attachment)
   const svc = ['leadgen', 'quotes', 'booking'].includes(service) ? service : 'leadgen'
   // only Oman businesses: skip any listing whose number is not +968
   const omanOk = (ph) => { const d = String(ph || '').split(/[;,/|]/)[0].replace(/[^\d+]/g, ''); return !d || (d.startsWith('+') ? d.startsWith('+968') : d.startsWith('00') ? d.startsWith('00968') : (d.startsWith('968') || d.length <= 8)) }
-  const list = (Array.isArray(items) ? items.slice(0, 300) : []).filter((b) => omanOk(b?.phone) && omanOk(b?.whatsapp) && !NEVER_LEAD.test(`${b?.name || ''} ${b?.website || ''} ${b?.email || ''}`))
+  // searching another country: its own phone numbers are fine (the Oman-only check would drop every listing)
+  const cc = /^[A-Z]{2}$/.test(String(country || '')) ? country : 'OM'
+  const phoneOk = (ph) => cc === 'OM' ? omanOk(ph) : phoneInCountry(ph, cc)
+  const list = (Array.isArray(items) ? items.slice(0, 300) : []).filter((b) => phoneOk(b?.phone) && phoneOk(b?.whatsapp) && !NEVER_LEAD.test(`${b?.name || ''} ${b?.website || ''} ${b?.email || ''}`))
   let added = 0, drafts = 0, dup = 0, blocked = 0
   const { data: client } = await supabase.from('clients').select('name, slug').eq('id', clientId).single()
   // KS Tech's own account searching for another company: leave the sender for you to fill in before approving

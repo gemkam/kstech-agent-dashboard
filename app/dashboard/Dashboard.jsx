@@ -898,7 +898,7 @@ export default function Dashboard({
   )
 
   const liveResults = ((isDemo && kind === 'leadgen' && show(2)) || (!isDemo && isAdmin)) && live.status !== 'idle' && (
-    <LiveResults live={live} isDemo={isDemo} service={service} clientId={client.id} attachment={isDemo ? null : attachment}
+    <LiveResults live={live} isDemo={isDemo} service={service} clientId={client.id} attachment={isDemo ? null : attachment} country={isDemo ? DEFAULT_COUNTRY : (live.country || country)}
       onRetry={() => runLiveSearch(place, radius, lastSearch.current)}
       onStop={() => searchCtrl.current?.abort()}
       clientName={client.name}
@@ -3259,7 +3259,7 @@ function Elapsed({ from, to }) {
   return <span className={to ? 'elapsed' : 'elapsed elapsed-on'} title={to ? 'Time the search took' : 'Time searching so far'}>{to ? `took ${txt}` : txt}</span>
 }
 
-function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientName, onClear, onSaved, attachment }) {
+function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientName, onClear, onSaved, attachment, country = DEFAULT_COUNTRY }) {
   const [all, setAll] = useState(false)
   const [picked, setPicked] = useState({})
   const [withDrafts, setWithDrafts] = useState(true)
@@ -3291,7 +3291,7 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
     startTransition(async () => {
       // the file goes only with a search that looked for its right person (HR for a resume, GM / admin for a portfolio)
       const file = attachment && live.fileKind === attachment.kind ? attachment : null
-      const res = await addFoundLeads({ clientId, service, items: pickedList.map(({ tags, ...b }) => b), withDrafts, searchedNear: live.near || live.where, runId: live.runId || null, searchLabel: live.searchLabel || null, attachment: file })
+      const res = await addFoundLeads({ clientId, service, items: pickedList.map(({ tags, ...b }) => b), withDrafts, searchedNear: live.near || live.where, runId: live.runId || null, searchLabel: live.searchLabel || null, attachment: file, country })
       if (res?.error) { setMsg(res.error); return }
       setMsg(`Saved ${res.added} lead${res.added === 1 ? '' : 's'}${res.drafts ? ` and ${res.drafts} draft${res.drafts === 1 ? '' : 's'} for approval` : ''}${res.dup ? `. ${res.dup} look like duplicates, check the tags` : ''}${res.gap ? `. ${res.gap} skipped: another candidate's CV went there in the last 7 days` : ''}.`)
       setPicked({})
