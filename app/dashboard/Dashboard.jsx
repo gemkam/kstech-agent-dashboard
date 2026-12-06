@@ -433,7 +433,7 @@ export default function Dashboard({
     const cName = countryOf(cc).name
     const phoneOk = (p) => abroad ? phoneInCountry(p, cc) : lib.omanPhoneOk(p)
     const q = lib.parseQuery(text)
-    const dist = q.km ?? (abroad ? 500 : km) ?? 0  // outside Oman: a wide area around the main city, the distance setting is off
+    const dist = q.km ?? km ?? 0  // outside Oman the distance is measured from the country's main city
     if (q.km != null && RADIUS_OPTIONS.includes(q.km)) setRadius(q.km)
     searchCtrl.current?.abort()
     const ctrl = new AbortController()
@@ -1945,14 +1945,14 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
               ? `Last run ${fmtDate(latestRun.finished_at)}: ${latestRun.summary || 'completed'}`
               : 'Ready to start'}
         </p>
-        {/* outside Oman the distance, location and area controls do not apply */}
+        {/* outside Oman your location and area do not apply; the distance is measured from the country's main city */}
         {showRadius && <div className="agent-place-row">
           <span className="agent-place">
             <svg viewBox="0 0 24 24" aria-hidden="true" className="pin">
               <path d="M12 22s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z" fill="currentColor" />
               <circle cx="12" cy="10" r="2.6" fill="var(--bg)" />
             </svg>
-            {place ? place.label : client.is_demo ? 'Your location' : client.base_area || 'Your service area'}
+            {abroad ? `${countryOf(country).city}, ${countryOf(country).name}` : place ? place.label : client.is_demo ? 'Your location' : client.base_area || 'Your service area'}
           </span>
           {!isDemo && (
             <button type="button" className="btn btn-plain loc-btn" onClick={useMyLocation} disabled={locating || running || abroad}>
@@ -1987,9 +1987,8 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
           )}
           <label className="radius">
             <span className="sr-only">Search distance</span>
-            <select value={radius} onChange={(e) => onRadius(Number(e.target.value))} disabled={(running && isDemo) || abroad} title={abroad ? 'Distance works only for Oman' : undefined}>
-              {abroad && <option value={radius}>Whole country</option>}
-              {!abroad && RADIUS_OPTIONS.map((km) => (
+            <select value={radius} onChange={(e) => onRadius(Number(e.target.value))} disabled={running && isDemo} title={abroad ? `Distance from ${countryOf(country).city}` : undefined}>
+              {RADIUS_OPTIONS.map((km) => (
                 <option key={km} value={km}>{km} km</option>
               ))}
             </select>
@@ -2011,8 +2010,8 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
             </label>
           )}
         </div>}
-        {onCountry && country !== DEFAULT_COUNTRY && <p className="radius-note">Searching in {countryOf(country).name}. Type a city in the search (e.g. near Toronto), or the agent starts from {countryOf(country).city} and widens across the country.</p>}
-        {showRadius && !abroad && radiusNote && <p className="radius-note">{radiusNote}</p>}
+        {onCountry && country !== DEFAULT_COUNTRY && <p className="radius-note">Searching in {countryOf(country).name}, starting in {countryOf(country).city}. The distance is measured from {countryOf(country).city}: pick 5, 10 km and so on to widen. To start from another city, type it in the search (e.g. near Jeddah).</p>}
+        {showRadius && radiusNote && <p className="radius-note">{radiusNote}</p>}
         {locNote && <p className="radius-note">{locNote}</p>}
         {progress !== null && (
           <span className="agent-progress" aria-hidden="true">
