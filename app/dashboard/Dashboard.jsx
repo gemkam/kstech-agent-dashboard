@@ -699,7 +699,12 @@ export default function Dashboard({
       }
       // businesses with no email are not shown at all (the agent only works by email)
       let noEmail = 0
-      if (!isDemo) { const withMail = items.filter((b) => b.email); noEmail = items.length - withMail.length; items = withMail }
+      if (!isDemo) {
+        const withMail = items.filter((b) => b.email)
+        noEmail = items.length - withMail.length
+        remember.push(...items.filter((b) => !b.email)) // remembered too, so they never come back in a later search
+        items = withMail
+      }
       const expanded = usedKm !== dist
       if (!isDemo && isAdmin && !signal.aborted) await markSeen({ clientId: client.id, items: [...items, ...remember].map((b) => ({ name: b.name, email: b.email })) })
 
