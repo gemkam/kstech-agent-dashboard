@@ -299,7 +299,8 @@ export default function Dashboard({
   const [radius, setRadius] = useState(RADIUS_OPTIONS.includes(client.search_radius_km) ? client.search_radius_km : 5)
   // Country the agent searches in (kept on this device). Oman is the default.
   const [country, setCountryState] = useState(DEFAULT_COUNTRY)
-  useEffect(() => { try { const c = localStorage.getItem(`kst-country-${client.id}`); if (c && COUNTRIES.some((x) => x.code === c)) setCountryState(c) } catch { /* ignore */ } }, [client.id])
+  // every visit starts in Oman: another country is used only when you pick it again (no surprise Dubai searches)
+  useEffect(() => { try { localStorage.removeItem(`kst-country-${client.id}`) } catch { /* ignore */ } }, [client.id])
   const setCountry = (c) => { setCountryState(c); try { localStorage.setItem(`kst-country-${client.id}`, c) } catch { /* ignore */ } }
   const [reviewStep, setReviewStep] = useState(null) // a finished step the viewer tapped to look at again
   const [radiusNote, setRadiusNote] = useState('')
@@ -3552,7 +3553,10 @@ function LiveResults({ live, isDemo, service, clientId, onRetry, onStop, clientN
           )}
         </>
       )}
-      {!isDemo && live.items.length > 0 && (
+      {!isDemo && live.items.length > 0 && live.status !== 'done' && (
+        <p className="muted small">Saving opens when the search has finished.</p>
+      )}
+      {!isDemo && live.items.length > 0 && live.status === 'done' && (
         <div className="live-save">
           <label className="mb-check">
             <input type="checkbox" checked={withDrafts} onChange={(e) => setWithDrafts(e.target.checked)} />
@@ -3726,6 +3730,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     setOwnType('')
   }
   function startSearch() {
+    if (country !== DEFAULT_COUNTRY && !window.confirm(`This search is in ${countryOf(country).name} (around ${area}), not Oman. Search there?`)) return
     const types = targets.map((t) => `${t.type}=${cleanWhy(t.why) || (attachment.kind === 'resume' ? 'people with this experience' : 'these services')}`).join('; ')
     onPick(`find customers for my ${attachment.kind} near ${area} +${km} km per: ${per} types: ${types}`)
   }
@@ -3953,7 +3958,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
               </label>
               <div className="search-buttons">
                 <button type="button" className="btn btn-brass" disabled={disabled} onClick={startSearch}>
-                  {searching ? 'Searching...' : `Find these companies near ${area}`}
+                  {searching ? 'Searching...' : `Find these companies near ${area}, ${countryOf(country).name}`}
                 </button>
                 {searching && <button type="button" className="btn btn-stop" onClick={onStop}>Stop search</button>}
               </div>
