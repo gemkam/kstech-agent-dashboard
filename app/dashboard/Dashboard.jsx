@@ -4,8 +4,10 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { emailMatch } from '@/lib/emailMatch'
-import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets, omanPhoneOk } from '@/lib/liveSearch'
+import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
+import { COUNTRIES, DEFAULT_COUNTRY, countryOf, cvFormatFor, phoneInCountry } from '@/lib/countries'
+import { FORMATS as CV_FORMATS } from '@/lib/cv/formats'
 import { isResumeMsg } from '@/lib/msgKind'
 import {
   listCandidates,
@@ -295,6 +297,10 @@ export default function Dashboard({
   const [place, setPlace] = useState(null) // { area, label } from the viewer's location, demo only
   const [leadsWanted, setLeadsWanted] = useState(10)
   const [radius, setRadius] = useState(RADIUS_OPTIONS.includes(client.search_radius_km) ? client.search_radius_km : 5)
+  // Country the agent searches in (kept on this device). Oman is the default.
+  const [country, setCountryState] = useState(DEFAULT_COUNTRY)
+  useEffect(() => { try { const c = localStorage.getItem(`kst-country-${client.id}`); if (c && COUNTRIES.some((x) => x.code === c)) setCountryState(c) } catch { /* ignore */ } }, [client.id])
+  const setCountry = (c) => { setCountryState(c); try { localStorage.setItem(`kst-country-${client.id}`, c) } catch { /* ignore */ } }
   const [reviewStep, setReviewStep] = useState(null) // a finished step the viewer tapped to look at again
   const [radiusNote, setRadiusNote] = useState('')
   const [adding, setAdding] = useState(false)
@@ -422,6 +428,10 @@ export default function Dashboard({
   // text: optional, e.g. "find clinics near Al Khuwair +10 km". here: a known point (demo location).
   async function runLiveSearch(here, km, text = '') {
     const lib = await import('@/lib/liveSearch')
+    const cc = isDemo ? DEFAULT_COUNTRY : country
+    const abroad = cc !== DEFAULT_COUNTRY
+    const cName = countryOf(cc).name
+    const phoneOk = (p) => abroad ? phoneInCountry(p, cc) : lib.omanPhoneOk(p)
     const q = lib.parseQuery(text)
     const dist = q.km ?? km ?? 0
     if (q.km != null && RADIUS_OPTIONS.includes(q.km)) setRadius(q.km)
@@ -447,10 +457,18 @@ export default function Dashboard({
     try {
       let point = null
       if (q.place) {
-        point = await lib.geocode(q.place)
+        point = await lib.geocode(q.place, cc)
         if (!point) {
           setLive({ status: 'noplace', items: [], where: q.place, label: q.label, km: dist, startedAt, endedAt: Date.now() })
           await finish(`Place "${q.place}" not found on the map`)
+          return 0
+        }
+      } else if (abroad) {
+        // another country: start from its main city (your own location and base area are in Oman)
+        point = await lib.geocode(countryOf(cc).city, cc).catch(() => null)
+        if (!point) {
+          setLive({ status: 'noplace', items: [], where: cName, label: q.label, km: dist, startedAt, endedAt: Date.now() })
+          await finish(`${cName} could not be found on the map`)
           return 0
         }
       } else if (here?.lat != null) {
@@ -472,7 +490,7 @@ export default function Dashboard({
       const seenKeys = new Set(seen.keys || [])
       const seenEmails = new Set(seen.emails || [])
       const usedEmail = (e) => Boolean(e) && seenEmails.has(String(e).trim().toLowerCase())
-      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)) && !usedEmail(b.email) && lib.omanPhoneOk(b.phone) && lib.omanPhoneOk(b.whatsapp) && !lib.neverShow(b))
+      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)) && !usedEmail(b.email) && phoneOk(b.phone) && phoneOk(b.whatsapp) && !lib.neverShow(b))
       const PER = q.per || lib.PER_TYPE
       const MIN_LEADS = q.targets ? q.targets.length * PER : leadsWanted
       const enough = (list) => (q.targets ? lib.pickPerType(list, PER).length : list.length) >= MIN_LEADS
@@ -480,7 +498,7 @@ export default function Dashboard({
       const useGoogle = !isDemo && Boolean(q.targets) && await lib.googleAvailable()
       let gItems = null
       // Yellow Pages Oman: free, no key, real phone numbers. Searched once per run, merged with the map results
-      const useYP = !isDemo
+      const useYP = !isDemo && !abroad // Yellow Pages Oman lists Oman businesses only
       let ypItems = null
       const ypRound = async () => {
         const out = []
@@ -520,7 +538,7 @@ export default function Dashboard({
             try {
               let found = []
               for (let page = 1; page <= 3 && !signal.aborted; page++) {
-                const got = fresh(await lib.searchGoogle({ q: `${t.label} in ${near}, Oman`, lat: point.lat, lon: point.lon, km: dist, label: t.label, signal, page }))
+                const got = fresh(await lib.searchGoogle({ q: `${t.label} in ${near}, ${cName}`, lat: point.lat, lon: point.lon, km: dist, label: t.label, signal, page, country: cc }))
                 found.push(...got)
                 if (found.length >= PER + 4) break // enough new businesses for this audience; next page costs credits
               }
@@ -580,7 +598,7 @@ export default function Dashboard({
       let items = await searchAt(dist)
       let usedKm = dist
       // bigger jumps so a quiet niche does not take 12 rounds
-      for (const km of [10, 20, 35, 55, 75, 100].filter((k) => k > dist)) {
+      for (const km of (abroad ? [10, 20, 35, 55, 75, 100, 150] : [10, 20, 35, 55, 75, 100]).filter((k) => k > dist)) {
         if (enough(items) || signal.aborted) break
         setLive((l) => ({ ...l, status: 'loading', step: `Only ${items.length} found within ${usedKm} km, widening to ${km} km` }))
         const more = await searchAt(km)
@@ -593,7 +611,7 @@ export default function Dashboard({
 
       const lookUp = async (b) => {
         try {
-          const r = await lib.findEmailFor(b, signal, isDemo ? null : attachment?.kind || null)
+          const r = await lib.findEmailFor({ ...b, country: cc }, signal, isDemo ? null : attachment?.kind || null)
           // an email already used before (resume or portfolio) counts as not found, so a new business is picked
           if (r?.email && usedEmail(r.email)) { b.repeat = true }
           else if (r?.email) { b.email = r.email; b.emailFrom = r.from || null; b.emailHow = r.how || null; b.contact = r.contact || null }
@@ -874,6 +892,8 @@ export default function Dashboard({
       files={files}
       fileKind={fileKind}
       onFileKind={setFileKind}
+      country={isDemo ? DEFAULT_COUNTRY : country}
+      onCountry={isDemo ? null : setCountry}
     />
   )
 
@@ -1869,7 +1889,7 @@ function AnimatedNumber({ value }) {
   return <>{shown}</>
 }
 
-function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSearch, running, step, progress, latestRun, place, radius, radiusNote, onRadius, showRadius, calm, focus, leadsWanted, onLeadsWanted, onStop, attachment, onAttachment, files, fileKind, onFileKind }) {
+function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSearch, running, step, progress, latestRun, place, radius, radiusNote, onRadius, showRadius, calm, focus, leadsWanted, onLeadsWanted, onStop, attachment, onAttachment, files, fileKind, onFileKind, country = DEFAULT_COUNTRY, onCountry }) {
   const router = useRouter()
   const [locating, setLocating] = useState(false)
   const [locNote, setLocNote] = useState('')
@@ -1971,6 +1991,14 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
               ))}
             </select>
           </label>
+          {onCountry && (
+            <label className="radius">
+              <span className="sr-only">Country to search in</span>
+              <select value={country} onChange={(e) => onCountry(e.target.value)} disabled={searching} aria-label="Country to search in">
+                {COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
           {onLeadsWanted && (
             <label className="radius">
               <span className="sr-only">Leads per search</span>
@@ -1980,6 +2008,7 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
             </label>
           )}
         </div>}
+        {onCountry && country !== DEFAULT_COUNTRY && <p className="radius-note">Searching in {countryOf(country).name}. Type a city in the search (e.g. near Toronto), or the agent starts from {countryOf(country).city} and widens across the country.</p>}
         {showRadius && radiusNote && <p className="radius-note">{radiusNote}</p>}
         {locNote && <p className="radius-note">{locNote}</p>}
         {progress !== null && (
@@ -2010,8 +2039,8 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
 
       {canSearch && isAdmin && !isDemo && (
         <PortfolioBox client={client} attachment={attachment} onChange={onAttachment} disabled={pending || searching}
-          files={files} kind={fileKind} onKind={onFileKind}
-          area={(client.base_area || 'Al Khuwair').split(',')[0]} km={radius || 5} searching={searching} onStop={onStop}
+          files={files} kind={fileKind} onKind={onFileKind} country={country}
+          area={country !== DEFAULT_COUNTRY ? countryOf(country).city : (client.base_area || 'Al Khuwair').split(',')[0]} km={radius || 5} searching={searching} onStop={onStop}
           onPick={(q) => { setText(q); setError(''); startTransition(async () => { await onSearch(q) }) }} />
       )}
       {canSearch && isAdmin && !isDemo && (
@@ -3382,15 +3411,38 @@ const MAX_FILE_MB = 10 // bigger files are compressed in the browser before uplo
 // Reasons go inside the search text, so keep them free of the characters the search reads
 const cleanWhy = (w) => String(w || '').replace(/[;=+]/g, ',').replace(/\d+\s*(km|kilo)/gi, '').replace(/\s+/g, ' ').trim().slice(0, 100)
 
-async function analyzeUpload(a) {
-  const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'analyze', url: a.url, kind: a.kind }) })
+async function analyzeUpload(a, country = DEFAULT_COUNTRY) {
+  const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'analyze', url: a.url, kind: a.kind, country }) })
   const d = await res.json().catch(() => ({}))
   if (!res.ok && !d.error) d.error = `Could not read the file (HTTP ${res.status})`
   return d
 }
 
-function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick, files = {}, kind = 'resume', onKind }) {
+function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick, files = {}, kind = 'resume', onKind, country = DEFAULT_COUNTRY }) {
   const [analyzing, setAnalyzing] = useState(false)
+  const [converting, setConverting] = useState(false)
+  const target = countryOf(country)
+  const targetFormat = CV_FORMATS.find((f) => f.id === cvFormatFor(country))
+  // Rewrite the resume in the format employers in the chosen country expect. The new PDF becomes the attachment.
+  async function convert() {
+    if (!attachment?.url) return
+    setConverting(true); setMsg('')
+    try {
+      const src = attachment.original || { url: attachment.url, name: attachment.name, path: attachment.path }
+      const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'convert', url: src.url, country }) })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok || d.error) throw new Error(d.error || `HTTP ${res.status}`)
+      onChange({ ...attachment, url: d.url, name: d.name, path: d.path, original: src, converted: { code: d.code, country: d.country, format: d.format } })
+      setMsg(`Converted to ${d.format}. This new PDF is now attached to the emails.`)
+    } catch (e) { setMsg(`Convert failed: ${String(e?.message || 'try again').slice(0, 160)}`) }
+    setConverting(false)
+  }
+  function useOriginal() {
+    if (!attachment?.original) return
+    const { original, converted, ...rest } = attachment
+    onChange({ ...rest, url: original.url, name: original.name, path: original.path })
+    setMsg('Back to your original resume.')
+  }
   // whose CV: your own resume or one of the candidates (Settings > Candidates)
   const cands = useCandidates(!client?.is_demo)
   const candList = cands?.candidates || []
@@ -3416,11 +3468,12 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   async function analyze(a) {
     setAnalyzing(true); setMsg('')
     try {
-      const r = await analyzeUpload(a)
+      const r = await analyzeUpload(a.original ? { ...a, url: a.original.url } : a, country)
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
       else {
         const analysis = { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
-          person: a.candidateName || r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '' }
+          person: a.candidateName || r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '',
+          cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country }
         onChange({ ...a, analysis })
         if (a.candidateId) updateCandidate({ id: a.candidateId, analysis }).then(() => reloadCandidates()).catch(() => {})
       }
@@ -3576,6 +3629,28 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       {!busy && compressNote && <p className="file-status">✓ {compressNote}</p>}
       {attachment && analyzing && <p className="file-status file-status-busy">⏳ Analyzing... reading your {attachment.kind === 'resume' ? 'resume' : 'portfolio'} and choosing the right companies</p>}
       {attachment && !analyzing && an && !an.error && <p className="file-status file-status-done">✓ Analyzed</p>}
+      {attachment?.kind === 'resume' && !analyzing && an && !an.error && (
+        <div className="file-analysis">
+          <p><strong>Resume check</strong></p>
+          {(an.cvStyle || an.cvType) && <p>This resume is: <strong>{[an.cvStyle && `${an.cvStyle} style`, an.cvType].filter(Boolean).join(', ')}</strong></p>}
+          <p>Needed for {target.name}: <strong>{targetFormat?.label || 'Universal ATS'}</strong></p>
+          {targetFormat?.note && <p className="sub">{targetFormat.note}</p>}
+          {an.forCountry === country && an.fixes?.length > 0 && (
+            <ul className="sub">{an.fixes.map((f) => <li key={f}>{f}</li>)}</ul>
+          )}
+          {an.forCountry && an.forCountry !== country && <p className="sub">Country changed. Tap Analyze again for {target.name} advice.</p>}
+          {attachment.converted && <p className="file-status file-status-done">✓ Converted to {attachment.converted.format} ({attachment.name})</p>}
+          {converting
+            ? <p className="file-status file-status-busy">⏳ Converting to {targetFormat?.label || 'ATS'} format...</p>
+            : <div className="agent-actions">
+                {attachment.converted?.code !== country && (
+                  <button type="button" className="btn btn-brass" disabled={disabled} onClick={convert}>Convert to {target.name} format</button>
+                )}
+                {attachment.original && <button type="button" className="link-btn small" disabled={disabled} onClick={useOriginal}>Use my original resume</button>}
+                {attachment.converted && <a className="link-btn small" href={attachment.url} target="_blank" rel="noreferrer">Open converted PDF</a>}
+              </div>}
+        </div>
+      )}
       {attachment && !analyzing && !an && (
         <button type="button" className="btn btn-quiet" disabled={disabled} onClick={() => analyze(attachment)}>
           Analyze my {attachment.kind === 'resume' ? 'resume' : 'portfolio'}
@@ -4047,7 +4122,7 @@ function VisitLists({ leads, outreach, clientName, onOpen }) {
   const mapOf = (l) => l.google_maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.business_name} ${l.area || 'Muscat Oman'}`)}`
   const waOf = (l) => { const d = String(l.whatsapp || l.phone || '').split(/[;,/]/)[0].replace(/\D/g, '').replace(/^00/, ''); const n = d.length === 8 ? '968' + d : d; return /^968[79]\d{7}$/.test(n) ? '+' + n : '' }
   const sentOf = (l) => (byLead[l.id] || []).filter((o) => o.channel === 'email' && o.sent_at).sort((a, b) => (b.sent_at || '').localeCompare(a.sent_at || ''))[0]
-  const open = (l) => !l.do_not_contact && !['skipped', 'lost'].includes(l.status) && omanPhoneOk(l.phone) && omanPhoneOk(l.whatsapp)
+  const open = (l) => !l.do_not_contact && !['skipped', 'lost'].includes(l.status)
   const delivered = leads.filter((l) => open(l) && sentOf(l) && !bounced(l))
   const toVisit = leads.filter((l) => open(l) && !delivered.includes(l) && (bounced(l) || !l.email))
   const list = tab === 'sent' ? delivered : toVisit

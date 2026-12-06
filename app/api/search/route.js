@@ -4,6 +4,7 @@ import { geocode, fetchOverpassOn } from '@/lib/liveSearch'
 import { findEmail } from '@/lib/emailFinder'
 import { searchYellowPagesOn } from '@/lib/yellowPages'
 import { analyzeFile } from '@/lib/fileAnalysis'
+import { convertResume } from '@/lib/cv/convert'
 
 // Server side of the live map search. Signed-in users only.
 export const maxDuration = 60
@@ -21,7 +22,7 @@ export async function POST(request) {
     if (body.action === 'geocode') {
       const place = String(body.place || '').slice(0, 80)
       if (!place) return NextResponse.json({ error: 'No place given.' }, { status: 400 })
-      return NextResponse.json({ point: await geocode(place) })
+      return NextResponse.json({ point: await geocode(place, /^[A-Z]{2}$/i.test(String(body.country || '')) ? body.country : 'OM') })
     }
     if (body.action === 'overpass') {
       const query = String(body.query || '')
@@ -33,7 +34,7 @@ export async function POST(request) {
     }
     // Find a business's email: own website first, then web search
     if (body.action === 'email') {
-      const r = await findEmail({ name: String(body.name || '').slice(0, 120), website: body.website ? String(body.website).slice(0, 300) : null, area: String(body.area || '').slice(0, 80), role: ['resume', 'portfolio'].includes(body.role) ? body.role : null })
+      const r = await findEmail({ name: String(body.name || '').slice(0, 120), website: body.website ? String(body.website).slice(0, 300) : null, area: String(body.area || '').slice(0, 80), role: ['resume', 'portfolio'].includes(body.role) ? body.role : null, country: String(body.country || 'OM').slice(0, 2) })
       return NextResponse.json(r)
     }
     // Read an uploaded resume / portfolio and suggest the niche and target companies
@@ -42,7 +43,15 @@ export async function POST(request) {
       const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
       if (!url.startsWith(base) || url.length > 500) return NextResponse.json({ error: 'Only files uploaded here can be read.' }, { status: 400 })
       const kind = body.kind === 'portfolio' ? 'portfolio' : 'resume'
-      return NextResponse.json(await analyzeFile({ url, kind }))
+      return NextResponse.json(await analyzeFile({ url, kind, country: String(body.country || 'OM').slice(0, 2) }))
+    }
+    // Rewrite an uploaded resume into the CV format the chosen country expects, save it as a new PDF
+    if (body.action === 'convert') {
+      const url = String(body.url || '')
+      const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
+      if (!url.startsWith(base) || url.length > 500) return NextResponse.json({ error: 'Only files uploaded here can be converted.' }, { status: 400 })
+      const folder = url.slice(base.length).split('/')[0]
+      return NextResponse.json(await convertResume({ url, country: String(body.country || 'OM').slice(0, 2), folder, supabase }))
     }
     // Which extra sources have keys set in Vercel (no key values are sent)
     if (body.action === 'sources') {
@@ -73,7 +82,7 @@ export async function POST(request) {
         const res = await fetch('https://google.serper.dev/maps', {
           method: 'POST',
           headers: { 'X-API-KEY': key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ q, ll: `@${lat},${lon},${zoom}z`, gl: 'om', hl: 'en', page: Number(body.page) || 1 }),
+          body: JSON.stringify({ q, ll: `@${lat},${lon},${zoom}z`, gl: /^[A-Z]{2}$/i.test(String(body.country || '')) ? String(body.country).toLowerCase() : 'om', hl: 'en', page: Number(body.page) || 1 }),
           signal: ctrl.signal,
         })
         const d = await res.json().catch(() => ({}))
