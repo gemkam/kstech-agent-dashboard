@@ -3482,6 +3482,19 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
     setAnalyzing(false)
   }
+  // After the resume is analysed for a country, convert it to that country's ATS format by itself,
+  // so every email carries the ATS version (the original stays saved and can be restored)
+  const convertedFor = useRef('')
+  useEffect(() => {
+    const a = attachment
+    if (!a?.url || a.kind !== 'resume' || analyzing || converting || disabled) return
+    if (!a.analysis || a.analysis.error || a.analysis.forCountry !== country) return
+    if (a.converted?.code === country) return
+    const key = `${(a.original || a).url}|${country}`
+    if (convertedFor.current === key) return
+    convertedFor.current = key
+    convert()
+  }, [country, attachment?.url, attachment?.analysis?.forCountry, attachment?.converted?.code, analyzing]) // eslint-disable-line react-hooks/exhaustive-deps
   // Country changed: analyse the resume again for that country, so the company types fit it
   const triedFor = useRef('')
   useEffect(() => {
