@@ -3969,7 +3969,9 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 {an.summary && <p className="sub">{an.summary}</p>}
                 {attachment.kind === 'resume' && (() => {
                   // job titles read from the resume; picking one sets the companies and the position in every letter
-                  const roles = an.roles || []
+                  // job titles from the resume; if none were read, the usual titles for this field (and any you type)
+                  const DEFAULT_ROLES = ['IT Support Specialist', 'IT Operations Manager', 'Network Engineer', 'Network Administrator', 'System Administrator', 'IT Infrastructure Specialist', 'Business Analyst', 'Project Manager', 'Program Manager', 'IT Trainer']
+                  const roles = [...new Set([...(an.roles?.length ? an.roles : DEFAULT_ROLES), ...(attachment.role ? [attachment.role] : [])])]
                   const pickRole = async (r) => {
                     const base = an.allTargets || targets
                     // quick first guess, then the AI picks the company types that hire this job most (any type)
@@ -3987,12 +3989,15 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                   return (
                     <label className="audience-pick">
                       <span><strong>Job title to apply for</strong></span>
-                      {roles.length ? (
-                        <select value={attachment.role || ''} disabled={disabled} onChange={(e) => pickRole(e.target.value)} aria-label="Job title to apply for">
-                          <option value="">Any (all my job titles)</option>
-                          {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-                        </select>
-                      ) : <span className="sub">Tap Analyze again to load the job titles from your resume.</span>}
+                      <select value={attachment.role || ''} disabled={disabled} onChange={(e) => {
+                        const v = e.target.value
+                        if (v === '__own') { const t = (window.prompt('Type the job title (e.g. IT Project Coordinator)') || '').replace(/[^A-Za-z /&-]/g, '').trim().slice(0, 60); if (t) pickRole(t); return }
+                        pickRole(v)
+                      }} aria-label="Job title to apply for">
+                        <option value="">Any (all my job titles)</option>
+                        {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+                        <option value="__own">+ Type another job title...</option>
+                      </select>
                       {roleBusy && <span className="sub">⏳ Finding which companies hire a {attachment.role}...</span>}
                       {attachment.role && !roleBusy && <span className="sub">Every email will apply for the position of {attachment.role}. The companies below are the types that hire this job most, any kind of company.</span>}
                     </label>
