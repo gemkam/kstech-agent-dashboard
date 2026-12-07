@@ -3932,7 +3932,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           <strong>Which resume? ({lib.length})</strong>
           <select value={attachment?.libId || ''} disabled={disabled || busy} onChange={(e) => pickResume(e.target.value)}>
             {!attachment?.libId && <option value="">Pick a resume</option>}
-            {lib.map((r) => <option key={r.libId} value={r.libId}>{r.name}{r.analysis?.niche ? ` (${r.analysis.niche})` : ''}</option>)}
+            {lib.map((r, i) => <option key={r.libId} value={r.libId}>{`Resume ${i + 1}: ${r.analysis?.niche || 'not analyzed yet'}`}{r.analysis?.headline ? ` (${r.analysis.headline.slice(0, 50)})` : ` (${r.name})`}</option>)}
             <option value="__add">+ Upload another resume...</option>
           </select>
           <span>Each resume keeps its own job titles. The companies and every cover letter follow the resume and job title you pick.</span>
