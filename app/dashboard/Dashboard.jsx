@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
-import { COUNTRIES, DEFAULT_COUNTRY, countryOf, cvFormatFor, phoneInCountry } from '@/lib/countries'
+import { COUNTRIES, DEFAULT_COUNTRY, countryOf, cvFormatFor, phoneInCountry, DIRECT_COUNTRIES, PORTAL_COUNTRIES, directApply } from '@/lib/countries'
 import { targetsForRole } from '@/lib/roleTargets'
 import { FORMATS as CV_FORMATS } from '@/lib/cv/formats'
 import { isResumeMsg } from '@/lib/msgKind'
@@ -326,6 +326,8 @@ export default function Dashboard({
     } catch { /* ignore */ }
   }, [client.id])
   const setFileKind = (k) => { setFileKindState(k); try { localStorage.setItem(`kst-file-${client.id}-active`, k) } catch { /* ignore */ } }
+  // job search never runs in a portal-only country (emailed CVs get no reply there): back to Oman
+  useEffect(() => { if (fileKind === 'resume' && !directApply(country)) setCountryState(DEFAULT_COUNTRY) }, [fileKind, country])
   const attachment = files[fileKind] ? { ...files[fileKind], kind: fileKind } : null
   const setAttachment = (a) => {
     const k = a?.kind || fileKind
@@ -2017,7 +2019,13 @@ function AgentBar({ client, service, isAdmin, isDemo, canSearch, searching, onSe
             <label className="radius">
               <span className="sr-only">Country to search in</span>
               <select value={country} onChange={(e) => onCountry(e.target.value)} disabled={searching} aria-label="Country to search in">
-                {COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+                {/* job search: only countries where an emailed CV gets read can be picked */}
+                <optgroup label="Direct apply (companies read emailed CVs)">
+                  {DIRECT_COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+                </optgroup>
+                <optgroup label={fileKind === 'resume' ? 'Portal only (emailed CVs get no reply)' : 'Portal countries'}>
+                  {PORTAL_COUNTRIES.map((c) => <option key={c.code} value={c.code} disabled={fileKind === 'resume'}>{c.name}{fileKind === 'resume' ? ' (portal only)' : ''}</option>)}
+                </optgroup>
               </select>
             </label>
           )}
