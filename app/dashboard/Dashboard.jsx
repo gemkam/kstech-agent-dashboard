@@ -3659,6 +3659,7 @@ async function analyzeUpload(a, country = DEFAULT_COUNTRY) {
 
 function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick, files = {}, kind = 'resume', onKind, country = DEFAULT_COUNTRY }) {
   const [analyzing, setAnalyzing] = useState(false)
+  const [roleBusy, setRoleBusy] = useState(false)
   const [converting, setConverting] = useState(false)
   const target = countryOf(country)
   const targetFormat = CV_FORMATS.find((f) => f.id === cvFormatFor(country))
@@ -3719,7 +3720,15 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           person: a.candidateName || r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '',
           cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country, roles: r.roles || [] }
         // a job title picked before keeps its companies after a new analysis
-        if (a.role) { analysis.allTargets = analysis.targets; analysis.targets = targetsForRole(a.role, analysis.targets) }
+        if (a.role) {
+          analysis.allTargets = analysis.targets
+          analysis.targets = targetsForRole(a.role, analysis.targets)
+          try {
+            const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'jobTargets', role: a.role, country }) })
+            const d = await res.json().catch(() => ({}))
+            if (d.targets?.length) analysis.targets = d.targets
+          } catch { /* keep */ }
+        }
         onChange({ ...a, analysis })
         if (a.candidateId) updateCandidate({ id: a.candidateId, analysis }).then(() => reloadCandidates()).catch(() => {})
       }
@@ -3960,9 +3969,19 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 {attachment.kind === 'resume' && (() => {
                   // job titles read from the resume; picking one sets the companies and the position in every letter
                   const roles = an.roles || []
-                  const pickRole = (r) => {
+                  const pickRole = async (r) => {
                     const base = an.allTargets || targets
-                    onChange({ ...attachment, role: r, analysis: { ...an, allTargets: base, targets: r ? targetsForRole(r, base) : base } })
+                    // quick first guess, then the AI picks the company types that hire this job most (any type)
+                    const first = { ...attachment, role: r, analysis: { ...an, allTargets: base, targets: r ? targetsForRole(r, base) : base } }
+                    onChange(first)
+                    if (!r) return
+                    setRoleBusy(true)
+                    try {
+                      const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'jobTargets', role: r, country }) })
+                      const d = await res.json().catch(() => ({}))
+                      if (d.targets?.length) onChange({ ...first, analysis: { ...first.analysis, targets: d.targets } })
+                    } catch { /* keep the first guess */ }
+                    setRoleBusy(false)
                   }
                   return (
                     <label className="audience-pick">
@@ -3973,7 +3992,8 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                           {roles.map((r) => <option key={r} value={r}>{r}</option>)}
                         </select>
                       ) : <span className="sub">Tap Analyze again to load the job titles from your resume.</span>}
-                      {attachment.role && <span className="sub">Every email will apply for the position of {attachment.role}, and the companies below are the ones that hire for it.</span>}
+                      {roleBusy && <span className="sub">⏳ Finding which companies hire a {attachment.role}...</span>}
+                      {attachment.role && !roleBusy && <span className="sub">Every email will apply for the position of {attachment.role}. The companies below are the types that hire this job most, any kind of company.</span>}
                     </label>
                   )
                 })()}

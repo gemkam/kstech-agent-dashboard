@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { geocode, fetchOverpassOn } from '@/lib/liveSearch'
 import { findEmail } from '@/lib/emailFinder'
 import { searchYellowPagesOn } from '@/lib/yellowPages'
-import { analyzeFile } from '@/lib/fileAnalysis'
+import { analyzeFile, targetsForJob } from '@/lib/fileAnalysis'
 import { convertResume } from '@/lib/cv/convert'
 
 // Server side of the live map search. Signed-in users only.
@@ -38,6 +38,11 @@ export async function POST(request) {
       return NextResponse.json(r)
     }
     // Read an uploaded resume / portfolio and suggest the niche and target companies
+    // Company types that hire one job title (AI picks from every type)
+    if (body.action === 'jobTargets') {
+      const targets = await targetsForJob({ role: String(body.role || ''), country: String(body.country || 'OM').slice(0, 2) })
+      return NextResponse.json({ targets: targets || [] })
+    }
     if (body.action === 'analyze') {
       const url = String(body.url || '')
       const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
