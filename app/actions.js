@@ -920,9 +920,19 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     const pm = picked ? /\b(program|programme|project)\s+manag/i.test(picked) : /\b(program|programme|project)\s+manag/i.test(`${file.headline || ''} ${(file.highlights || []).join(' ')}`)
     const title = picked || (pm ? 'IT Operations / Program Manager' : (field ? field.replace(/^./, (c) => c.toUpperCase()) : ''))
     const role = picked ? `the position of ${picked}` : pm ? 'an IT Operations or Program Manager position' : (field ? `a role in ${field}` : 'a suitable position')
+    // a paragraph written for the job title applied for
+    const ROLE_PARA = [
+      [/business analy|systems analy/i, 'As a business analyst, I work closely with users and management to understand how the work is really done, write clear requirements, map and improve processes, and make sure the systems delivered match what the business needs. I am comfortable turning detailed findings into simple reports for decision makers.'],
+      [/network|infrastructure|system admin/i, 'On the network and infrastructure side, I have designed, run and supported networks, servers and Wi-Fi across a large campus, kept services available, handled faults quickly and planned upgrades with minimal disruption to users.'],
+      [/it support|help ?desk|service desk|desktop|technical support/i, 'In IT support, I make sure every user gets a quick and friendly fix, whether it is a laptop, printer, email or network issue, and I keep problems from coming back by finding the real cause and documenting the solution.'],
+      [/it operations|it manag|head of it|operations manag|it coordinator|it supervisor/i, 'In IT operations, I have coordinated between management and the network, data centre, security, software and administration teams, kept daily operations running smoothly, and delivered projects on time with clear ownership and reporting.'],
+      [/train|teach|lecturer|instructor/i, 'As a trainer, I have prepared staff and students for Microsoft and Cisco certifications, and I explain technical subjects in a simple, practical way that people remember and use.'],
+    ]
+    // these paragraphs describe your own background, so a candidate's letter never gets them
+    const roleHit = picked && !file.candidateId ? ROLE_PARA.find(([re]) => re.test(picked)) : null
     const delivery = pm
       ? 'As a program manager, I plan and lead rollouts from start to finish: requirements gathering, phased delivery around fixed deadlines, risk and fallback planning, vendor coordination, testing, go-live and user training. Every task has a clear owner, and progress is tracked and reported daily.'
-      : ''
+      : roleHit ? roleHit[1] : ''
     const intro = pm ? 'an IT operations and program management professional' : aHead
     const opening = pickFor(name, [
       `I am writing to apply for ${role} at ${name}. ${who ? `I am ${who}` : 'I am'}${intro ? `, ${intro}` : ''}, and I would welcome the opportunity to contribute to your team, whether through a current vacancy or a future opening.`,
