@@ -85,7 +85,9 @@ export async function rejectApproved({ id }) {
 
 // Admin: after sending an approved email, record it as sent
 export async function markSent({ id }) {
-  const supabase = createClient()
+  return markSentCore(createClient(), id)
+}
+async function markSentCore(supabase, id) {
   const { data: o, error } = await supabase
     .from('outreach')
     .select('id, lead_id, client_id, message_draft, file_kind, candidate_id, leads(business_name, status)')
@@ -419,10 +421,12 @@ export async function removeMailAccount({ id }) {
 }
 
 // Admin: send an approved email from the chosen account, with its file attached, then record it as sent
-export async function sendEmailNow({ id, accountId }) {
+export async function sendEmailNow({ id }) {
   const supabase = createClient()
   if (!(await isAdminUser(supabase))) return { error: 'Only admins can send emails.' }
-  const { envAccount, decrypt } = await import('@/lib/mailAccounts')
+  return sendCore(supabase, id)
+}
+async function sendCore(supabase, id) {
 
   const { data: o, error } = await supabase.from('outreach').select('*, leads(business_name, email, website, do_not_contact)').eq('id', id).single()
   if (error || !o) return { error: 'Email not found.' }
@@ -483,7 +487,61 @@ export async function sendEmailNow({ id, accountId }) {
     return { error: `${acc.email} did not send it: ${String(e?.message || e).slice(0, 160)}` }
   }
   await supabase.from('agent_events').insert({ client_id: o.client_id, kind: 'send', message: `Sent from ${acc.email}` })
-  return markSent({ id })
+  return markSentCore(supabase, id)
+}
+
+// ---------- Background sending (runs on the server, the app can be closed) ----------
+// Batches of 10: about 12 seconds apart inside a batch, then a break that grows: 1 min, 2 min, 3 min...
+const QUEUE_BATCH = 10
+export async function queueSend({ ids }) {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can send emails.' }
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.QUEUE_KEY) return { error: 'Background sending is not switched on yet (SUPABASE_SERVICE_ROLE_KEY is missing in Vercel).' }
+  const list = (Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string').slice(0, 500)
+  if (!list.length) return { error: 'Nothing to send.' }
+  // continue after anything already waiting in the queue
+  const { data: last } = await supabase.from('outreach').select('send_at').not('send_at', 'is', null).eq('status', 'approved').order('send_at', { ascending: false }).limit(1)
+  let t = Math.max(Date.now() + 15000, last?.[0]?.send_at ? Date.parse(last[0].send_at) + 60000 : 0)
+  let queued = 0
+  for (let i = 0; i < list.length; i++) {
+    if (i > 0) t += i % QUEUE_BATCH === 0 ? (i / QUEUE_BATCH) * 60000 + 12000 : 12000
+    const { error } = await supabase.from('outreach').update({ send_at: new Date(t).toISOString(), send_error: null })
+      .eq('id', list[i]).eq('status', 'approved').eq('channel', 'email')
+    if (!error) queued++
+  }
+  revalidatePath('/dashboard')
+  return { ok: true, queued, finishAt: new Date(t).toISOString() }
+}
+export async function cancelQueue() {
+  const supabase = createClient()
+  if (!(await isAdminUser(supabase))) return { error: 'Only admins can do this.' }
+  const { error } = await supabase.from('outreach').update({ send_at: null }).eq('status', 'approved').not('send_at', 'is', null)
+  if (error) return { error: 'Could not stop the queue.' }
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+// Called every minute by the database scheduler (pg_cron) with the secret QUEUE_KEY
+export async function runSendQueue({ key }) {
+  if (!process.env.QUEUE_KEY || key !== process.env.QUEUE_KEY) return { error: 'Not allowed.' }
+  const { createServiceClient } = await import('@/lib/supabase/service')
+  const supabase = createServiceClient()
+  if (!supabase) return { error: 'SUPABASE_SERVICE_ROLE_KEY is missing.' }
+  const started = Date.now()
+  const { data: due } = await supabase.from('outreach').select('id, send_at').eq('status', 'approved').not('send_at', 'is', null)
+    .lte('send_at', new Date().toISOString()).order('send_at').limit(6)
+  let sent = 0, failed = 0
+  for (const o of due || []) {
+    if (Date.now() - started > 40000) break
+    // take it off the queue first, so a second run never sends it twice
+    const { data: claimed } = await supabase.from('outreach').update({ send_at: null }).eq('id', o.id).eq('send_at', o.send_at).select('id')
+    if (!claimed?.length) continue
+    let r
+    try { r = await sendCore(supabase, o.id) } catch (e) { r = { error: String(e?.message || e).slice(0, 200) } }
+    if (r?.error) { failed++; await supabase.from('outreach').update({ send_error: r.error }).eq('id', o.id) }
+    else sent++
+  }
+  if (sent || failed) revalidatePath('/dashboard')
+  return { ok: true, sent, failed }
 }
 
 // Admin: rebuild resume / portfolio emails so each one is written for its own company

@@ -23,6 +23,8 @@ import {
   signOut,
   reviewOutreach,
   rescueToResume,
+  queueSend,
+  cancelQueue,
   markSent,
   sendEmailNow,
   mailReady,
@@ -2206,47 +2208,29 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
   const [nextIn, setNextIn] = useState(0)
   const [onBreak, setOnBreak] = useState(false)
   const sendable = approved.filter((o) => o.channel === 'email' && leadById[o.lead_id]?.email && !leadById[o.lead_id]?.do_not_contact)
+  // Sending happens on the server in the background: batches of 10, breaks of 1, 2, 3... minutes.
+  // The app can be closed; emails go out on their own.
+  const queuedList = approved.filter((o) => o.send_at)
+  const nextAt = queuedList.map((o) => o.send_at).sort()[0]
+  const lastAt = queuedList.map((o) => o.send_at).sort().slice(-1)[0]
+  const failedList = approved.filter((o) => !o.send_at && o.send_error)
   async function sendAll(only) {
-    const list = Array.isArray(only) ? [...only] : [...sendable]
-    // batches of 10: a few seconds between emails, then a break after each batch (1 min, 2 min, 3 min...)
-    const BATCH = 10
-    const batches = Math.ceil(list.length / BATCH)
-    const breakMins = (batches - 1) * batches / 2
-    const mins = Math.ceil(breakMins + (list.length * 7) / 60)
-    if (!list.length || !window.confirm(`Send ${list.length} approved emails in batches of ${BATCH}, with a break after each batch (1 minute, then 2, then 3...)? About ${mins} minutes in total. Keep this page open with the screen on until it finishes.`)) return
-    stopRef.current = false
-    // keep the phone screen on while sending (where the browser allows it)
-    let lock = null
-    try { lock = await navigator.wakeLock?.request('screen') } catch { lock = null }
-    setSendingAll(true); setBulkMsg(''); setBulkTotal(list.length); setBulkDone(0)
-    let ok = 0, failed = 0
-    for (let i = 0; i < list.length; i++) {
-      if (stopRef.current) break
-      const o = list[i]
-      setBulkDone(i)
-      setBulk((b) => ({ ...b, [o.id]: { state: 'sending' } }))
-      let r
-      try { r = await sendEmailNow({ id: o.id }) } catch (e) { r = { error: 'Network problem, try again.' } }
-      if (r?.error) { failed++; setBulk((b) => ({ ...b, [o.id]: { state: 'error', msg: r.error } })) }
-      else { ok++; setBulk((b) => ({ ...b, [o.id]: { state: 'sent' } })) }
-      // 5 to 10 seconds between emails; after every 10, a longer break that grows: 1 min, 2 min, 3 min...
-      if (i < list.length - 1 && !stopRef.current) {
-        const endOfBatch = (i + 1) % BATCH === 0
-        let left = endOfBatch ? 60 * ((i + 1) / BATCH) : 5 + Math.floor(Math.random() * 6)
-        setOnBreak(endOfBatch)
-        while (left > 0 && !stopRef.current) {
-          setNextIn(left)
-          await new Promise((res) => setTimeout(res, 1000))
-          left--
-        }
-        setNextIn(0)
-        setOnBreak(false)
-      }
-    }
-    try { await lock?.release() } catch { /* ignore */ }
-    setNextIn(0)
+    const list = (Array.isArray(only) ? only : sendable).filter((o) => !o.send_at)
+    if (!list.length) return
+    const batches = Math.ceil(list.length / 10)
+    const mins = Math.ceil((batches - 1) * batches / 2 + list.length * 12 / 60)
+    if (!window.confirm(`Send ${list.length} emails in the background? Batches of 10 with a break after each (1 minute, then 2, then 3...). About ${mins} minutes. You can close the app: they go out on their own.`)) return
+    setSendingAll(true); setBulkMsg('')
+    let r
+    try { r = await queueSend({ ids: list.map((o) => o.id) }) } catch { r = { error: 'Network problem, try again.' } }
     setSendingAll(false)
-    setBulkMsg(`${ok} sent${failed ? `, ${failed} not sent (reason shown on each)` : ''}${stopRef.current ? '. Stopped.' : '.'}`)
+    setBulkMsg(r?.error ? r.error : `${r.queued} emails queued. The last one goes at about ${fmtDateTime(r.finishAt)}. You can close the app.`)
+    router.refresh()
+  }
+  async function stopQueue() {
+    if (!window.confirm('Stop the emails that have not gone yet? They stay approved, you can send them later.')) return
+    await cancelQueue()
+    setBulkMsg('Stopped. The remaining emails stay approved.')
     router.refresh()
   }
   // one box per search, each can be opened, approved or rejected on its own
@@ -2368,21 +2352,28 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
           </h3>
           {isAdmin && !isDemo && sendable.length > 0 && (
             <div className="send-all">
-              <button type="button" className="btn btn-primary" disabled={sendingAll} onClick={() => sendAll()}>
-                {sendingAll ? `Sending ${bulkDone + 1} of ${bulkTotal}...` : `Send all (${sendable.length})`}
-              </button>
-              {sendingAll && <button type="button" className="btn btn-plain" onClick={() => { stopRef.current = true }}>Stop</button>}
-              {sendingAll && <p className="sub" role="status">{nextIn > 0 ? (onBreak ? `${bulkDone + 1} sent. Break: next batch in ${Math.floor(nextIn / 60)}:${String(nextIn % 60).padStart(2, '0')}.` : `${bulkDone + 1} sent. Next email in ${nextIn} seconds.`) : 'Sending...'} Keep this page open.</p>}
+              {sendable.filter((o) => !o.send_at).length > 0 && (
+                <button type="button" className="btn btn-primary" disabled={sendingAll} onClick={() => sendAll()}>
+                  {sendingAll ? 'Queueing...' : `Send all in background (${sendable.filter((o) => !o.send_at).length})`}
+                </button>
+              )}
+              {queuedList.length > 0 && (
+                <>
+                  <p className="ok" role="status">⏳ {queuedList.length} emails sending in the background. Next at {fmtDateTime(nextAt)}, last at about {fmtDateTime(lastAt)}. You can close the app.</p>
+                  <button type="button" className="btn btn-plain" onClick={stopQueue}>Stop sending</button>
+                </>
+              )}
+              {failedList.length > 0 && <p className="error">{failedList.length} could not be sent. The reason is shown on each one below.</p>}
               {bulkMsg && <p className="sub" role="status">{bulkMsg}</p>}
             </div>
           )}
           <SearchGroups groups={approvedGroups}
             actions={(gr) => {
-              const can = gr.items.filter((o) => sendable.includes(o))
+              const can = gr.items.filter((o) => sendable.includes(o) && !o.send_at)
               return isAdmin && !isDemo && can.length > 0 ? (
                 <div className="search-group-actions">
                   <button type="button" className="btn btn-primary" disabled={sendingAll} onClick={() => sendAll(can)}>
-                    {`Send this search (${can.length})`}
+                    {`Send this search in background (${can.length})`}
                   </button>
                 </div>
               ) : null
@@ -2987,7 +2978,9 @@ function ApprovedRow({ o, lead, isAdmin, bulk }) {
           {bulk?.state === 'sending' && <span className="bulk-pill bulk-sending"> Sending...</span>}
           {bulk?.state === 'sent' && <span className="bulk-pill bulk-sent"> ✓ Sent</span>}
           {bulk?.state === 'error' && <span className="bulk-pill bulk-error"> Not sent</span>}
+          {o.send_at && <span className="bulk-pill bulk-sending"> ⏳ Sends at {fmtDateTime(o.send_at)}</span>}
         </span>
+        {!o.send_at && o.send_error && <span className="error">Not sent: {o.send_error}</span>}
         {bulk?.state === 'error' && <span className="error">{bulk.msg}</span>}
         <span className="sub">Approved {fmtDate(o.reviewed_at)}{o.subject ? `, ${o.subject}` : ''}</span>
         {o.attachment_name && <span className="draft-attach">📎 Attached: {o.attachment_name}</span>}
