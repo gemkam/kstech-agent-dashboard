@@ -830,7 +830,8 @@ function cleanAttachment(a) {
   return {
     candidateId: cid,
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
-    person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
+    // your own resumes always go out as Kamran Zia Siddiquee; candidates keep their own name
+    person: a.kind === 'resume' && !cid ? 'Kamran Zia Siddiquee' : clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
     role: a.kind === 'resume' ? clean(a.role, 60) : '',
     phone: clean(an.phone, 30), location: clean(an.location, 80),
     services: (Array.isArray(an.services) ? an.services : []).map((x) => clean(x, 1000)).filter(Boolean),

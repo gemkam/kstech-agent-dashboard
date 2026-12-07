@@ -8,6 +8,8 @@ import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVI
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
 import { COUNTRIES, DEFAULT_COUNTRY, countryOf, cvFormatFor, phoneInCountry, DIRECT_COUNTRIES, PORTAL_COUNTRIES, directApply } from '@/lib/countries'
 import { targetsForRole } from '@/lib/roleTargets'
+// your own resumes always go out under your name, whichever resume is used
+const OWNER_NAME = 'Kamran Zia Siddiquee'
 import { FORMATS as CV_FORMATS } from '@/lib/cv/formats'
 import { isResumeMsg } from '@/lib/msgKind'
 import {
@@ -3748,7 +3750,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
       else {
         const analysis = { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
-          person: a.candidateName || r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '',
+          person: a.candidateName || OWNER_NAME, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '',
           cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country, roles: r.roles || [] }
         // a job title picked before keeps its companies after a new analysis
         if (a.role) {
@@ -4129,7 +4131,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       {attachment && an && !an.error && (
         <label className="audience-pick">
           <span className="sub">{attachment.kind === 'resume' ? 'Name used in the emails' : 'Company name used in the emails'}</span>
-          <input defaultValue={an.person || ''} key={`${attachment.url}-${an.person || ''}`} disabled={disabled} maxLength={80}
+          <input defaultValue={(attachment.kind === 'resume' && !attachment.candidateId ? OWNER_NAME : an.person) || ''} key={`${attachment.url}-${an.person || ''}`} disabled={disabled} maxLength={80}
             placeholder={attachment.kind === 'resume' ? 'Full name as on the resume' : 'Company name'}
             onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.person || '')) onChange({ ...attachment, analysis: { ...an, person: v } }) }} />
         </label>
