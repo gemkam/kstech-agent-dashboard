@@ -3701,6 +3701,28 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   const cands = useCandidates(!client?.is_demo)
   const candList = cands?.candidates || []
   const selfKey = `kst-file-${client?.id}-resume-self`
+  // My resumes: every resume you upload is kept here; pick one and its job titles, companies and letters follow it
+  const libKey = `kst-resumes-${client?.id}`
+  const [lib, setLib] = useState([])
+  const [addNew, setAddNew] = useState(false)
+  useEffect(() => { try { setLib(JSON.parse(localStorage.getItem(libKey) || '[]')) } catch { setLib([]) } }, [libKey])
+  const saveLib = (list) => { setLib(list); try { localStorage.setItem(libKey, JSON.stringify(list)) } catch { /* ignore */ } }
+  // keep the library in step with the resume in use (analysis, job title, converted copy)
+  useEffect(() => {
+    const a = attachment
+    if (kind !== 'resume' || !a?.url || a.candidateId) return
+    if (!a.libId) { onChange({ ...a, libId: `r${Date.now()}` }); return }
+    setLib((cur) => {
+      const next = cur.some((x) => x.libId === a.libId) ? cur.map((x) => (x.libId === a.libId ? a : x)) : [...cur, a]
+      try { localStorage.setItem(libKey, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }, [attachment, kind]) // eslint-disable-line react-hooks/exhaustive-deps
+  function pickResume(id) {
+    if (id === '__add') { setAddNew(true); inputRef.current?.click(); return }
+    const a = lib.find((x) => x.libId === id)
+    if (a) onChange(a)
+  }
   function pickOwner(id) {
     setMsg('')
     if (!id) {
@@ -3851,7 +3873,9 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       const { error } = await supabase.storage.from('portfolios').upload(path, file, { contentType: file.type || undefined, upsert: false })
       if (error) throw error
       const { data } = supabase.storage.from('portfolios').getPublicUrl(path)
-      const a = { kind, name: file.name, url: data.publicUrl, path }
+      const a = { kind, name: file.name, url: data.publicUrl, path,
+        ...(kind === 'resume' ? { libId: addNew || !attachment?.libId || attachment?.candidateId ? `r${Date.now()}` : attachment.libId } : {}) }
+      setAddNew(false)
       onChange(a)
       setBusy(false); setStage('')
       if (inputRef.current) inputRef.current.value = ''
@@ -3869,6 +3893,11 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       const { createClient } = await import('@/lib/supabase/client')
       if (attachment?.path && !attachment.candidateId) await createClient().storage.from('portfolios').remove([attachment.path])
     } catch { /* the link is dropped anyway */ }
+    if (kind === 'resume' && attachment?.libId && !attachment.candidateId) {
+      const rest = lib.filter((x) => x.libId !== attachment.libId)
+      saveLib(rest)
+      if (rest.length) { onChange(rest[rest.length - 1]); setMsg('Removed. Switched to your other resume.'); return }
+    }
     onChange(null)
     setMsg('Removed. Searches go back to normal leads.')
   }
@@ -3894,6 +3923,17 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
             <option value="">My own resume</option>
             {candList.map((c) => <option key={c.id} value={c.id}>{c.name}{c.job_title ? ` (${c.job_title})` : ''}</option>)}
           </select>
+        </label>
+      )}
+      {kind === 'resume' && !attachment?.candidateId && (lib.length > 0 || attachment) && (
+        <label className="sub" style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', maxWidth: '32rem' }}>
+          <strong>Which resume? ({lib.length})</strong>
+          <select value={attachment?.libId || ''} disabled={disabled || busy} onChange={(e) => pickResume(e.target.value)}>
+            {!attachment?.libId && <option value="">Pick a resume</option>}
+            {lib.map((r) => <option key={r.libId} value={r.libId}>{r.name}{r.analysis?.niche ? ` (${r.analysis.niche})` : ''}</option>)}
+            <option value="__add">+ Upload another resume...</option>
+          </select>
+          <span>Each resume keeps its own job titles. The companies and every cover letter follow the resume and job title you pick.</span>
         </label>
       )}
       <p className="sub">Emails go from <strong>{attachment?.candidateEmail || fromFor(kind)}</strong> ({attachment?.candidateId ? `${attachment.candidateName}'s own Gmail` : kind === 'resume' ? 'personal' : 'company'} email).</p>
@@ -3978,7 +4018,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 {attachment.kind === 'resume' && (() => {
                   // job titles read from the resume; picking one sets the companies and the position in every letter
                   // job titles from the resume; if none were read, the usual titles for this field (and any you type)
-                  const DEFAULT_ROLES = ['IT Support Specialist', 'IT Operations Manager', 'Network Engineer', 'Network Administrator', 'System Administrator', 'IT Infrastructure Specialist', 'Business Analyst', 'Project Manager', 'Program Manager', 'IT Trainer']
+                  const DEFAULT_ROLES = ['IT Support Specialist', 'IT Operations Manager', 'Network Engineer', 'Network Administrator', 'System Administrator', 'IT Infrastructure Specialist', 'Business Analyst', 'Project Manager', 'Program Manager', 'IT Trainer', 'AI Engineer', 'AI Developer', 'AI-Assisted Developer', 'RAG / LLM Application Developer', 'Web Application Developer']
                   const roles = [...new Set([...(an.roles?.length ? an.roles : DEFAULT_ROLES), ...(attachment.role ? [attachment.role] : [])])]
                   const pickRole = async (r) => {
                     const base = an.allTargets || targets
