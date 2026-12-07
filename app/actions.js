@@ -10,7 +10,7 @@ const NEVER_LEAD = /higher college of technology|\bhct\b|\butas\b|university of 
 const LEAD_STATUSES = ['new', 'approved', 'skipped', 'contacted', 'replied', 'meeting', 'won', 'lost']
 // Same number of days as the client_mark_sent function in Supabase
 // Sent on a Wednesday -> follow-up on the Thursday of the next week
-const FOLLOWUP_DAYS = 8
+const FOLLOWUP_DAYS = 15
 // Follow-ups stop after this many, even with no reply
 const MAX_FOLLOWUPS = 2
 // Two different candidates' CVs never go to the same company within this many days
@@ -316,7 +316,8 @@ export async function sendFollowup({ id, message }) {
   const now = new Date().toISOString()
   await supabase.from('followups').update({ done: true, draft_message: text }).eq('id', id)
   const { count } = await supabase.from('followups').select('id', { count: 'exact', head: true }).eq('outreach_id', f.outreach_id)
-  if ((count || 1) < MAX_FOLLOWUPS) {
+  // resume emails: one follow-up only (about 2 to 3 weeks after), company emails keep a second round
+  if ((count || 1) < MAX_FOLLOWUPS && o.file_kind !== 'resume') {
     await supabase.from('followups').insert({
       lead_id: f.lead_id, outreach_id: f.outreach_id, client_id: f.client_id,
       due_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
@@ -830,6 +831,7 @@ function cleanAttachment(a) {
     candidateId: cid,
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     person: clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
+    role: a.kind === 'resume' ? clean(a.role, 60) : '',
     phone: clean(an.phone, 30), location: clean(an.location, 80),
     services: (Array.isArray(an.services) ? an.services : []).map((x) => clean(x, 1000)).filter(Boolean),
     // keep only clean points: no title lines with "|", no broken half sentences
@@ -913,9 +915,11 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     const city = !file.candidateId ? 'Muscat' : noDash(parts.length > 1 ? parts[parts.length - 2] : parts[0] || '')
     const field = head.replace(/^(an?|the)\s+/i, '').replace(/\s+(professional|specialist|expert|practitioner|leader|manager|consultant)s?$/i, '').trim()
     // Program or project manager resumes apply as "IT Operations / Program Manager" and get a delivery paragraph
-    const pm = /\b(program|programme|project)\s+manag/i.test(`${file.headline || ''} ${(file.highlights || []).join(' ')}`)
-    const title = pm ? 'IT Operations / Program Manager' : (field ? field.replace(/^./, (c) => c.toUpperCase()) : '')
-    const role = pm ? 'an IT Operations or Program Manager position' : (field ? `a role in ${field}` : 'a suitable position')
+    // a job title picked on Find jobs wins: the letter applies for exactly that position
+    const picked = noDash(file.role || '')
+    const pm = picked ? /\b(program|programme|project)\s+manag/i.test(picked) : /\b(program|programme|project)\s+manag/i.test(`${file.headline || ''} ${(file.highlights || []).join(' ')}`)
+    const title = picked || (pm ? 'IT Operations / Program Manager' : (field ? field.replace(/^./, (c) => c.toUpperCase()) : ''))
+    const role = picked ? `the position of ${picked}` : pm ? 'an IT Operations or Program Manager position' : (field ? `a role in ${field}` : 'a suitable position')
     const delivery = pm
       ? 'As a program manager, I plan and lead rollouts from start to finish: requirements gathering, phased delivery around fixed deadlines, risk and fallback planning, vendor coordination, testing, go-live and user training. Every task has a clear owner, and progress is tracked and reported daily.'
       : ''

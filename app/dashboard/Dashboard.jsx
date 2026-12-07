@@ -7,6 +7,7 @@ import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
 import { COUNTRIES, DEFAULT_COUNTRY, countryOf, cvFormatFor, phoneInCountry } from '@/lib/countries'
+import { targetsForRole } from '@/lib/roleTargets'
 import { FORMATS as CV_FORMATS } from '@/lib/cv/formats'
 import { isResumeMsg } from '@/lib/msgKind'
 import {
@@ -3716,7 +3717,9 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       else {
         const analysis = { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
           person: a.candidateName || r.person, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '',
-          cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country }
+          cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country, roles: r.roles || [] }
+        // a job title picked before keeps its companies after a new analysis
+        if (a.role) { analysis.allTargets = analysis.targets; analysis.targets = targetsForRole(a.role, analysis.targets) }
         onChange({ ...a, analysis })
         if (a.candidateId) updateCandidate({ id: a.candidateId, analysis }).then(() => reloadCandidates()).catch(() => {})
       }
@@ -3954,6 +3957,26 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                   )
                 })() : <p><strong>Niche: {an.niche}</strong></p>}
                 {an.summary && <p className="sub">{an.summary}</p>}
+                {attachment.kind === 'resume' && (() => {
+                  // job titles read from the resume; picking one sets the companies and the position in every letter
+                  const roles = an.roles || []
+                  const pickRole = (r) => {
+                    const base = an.allTargets || targets
+                    onChange({ ...attachment, role: r, analysis: { ...an, allTargets: base, targets: r ? targetsForRole(r, base) : base } })
+                  }
+                  return (
+                    <label className="audience-pick">
+                      <span><strong>Job title to apply for</strong></span>
+                      {roles.length ? (
+                        <select value={attachment.role || ''} disabled={disabled} onChange={(e) => pickRole(e.target.value)} aria-label="Job title to apply for">
+                          <option value="">Any (all my job titles)</option>
+                          {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+                        </select>
+                      ) : <span className="sub">Tap Analyze again to load the job titles from your resume.</span>}
+                      {attachment.role && <span className="sub">Every email will apply for the position of {attachment.role}, and the companies below are the ones that hire for it.</span>}
+                    </label>
+                  )
+                })()}
                 {(an.person || an.headline) && <p className="sub">{attachment.kind === 'resume' ? 'Candidate' : 'Company'}: <strong>{an.person || 'name not found, type it below'}</strong>{an.headline ? `, ${an.headline}` : ''}</p>}
                 {an.highlights?.length > 0 && (
                   <>
