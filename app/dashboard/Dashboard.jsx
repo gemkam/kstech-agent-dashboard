@@ -2204,11 +2204,16 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
   const [bulkMsg, setBulkMsg] = useState('')
   const stopRef = useRef(false)
   const [nextIn, setNextIn] = useState(0)
+  const [onBreak, setOnBreak] = useState(false)
   const sendable = approved.filter((o) => o.channel === 'email' && leadById[o.lead_id]?.email && !leadById[o.lead_id]?.do_not_contact)
   async function sendAll(only) {
     const list = Array.isArray(only) ? [...only] : [...sendable]
-    const mins = Math.ceil((list.length - 1) * 45 / 60)
-    if (!list.length || !window.confirm(`Send ${list.length} approved emails, one every 30 to 60 seconds (about ${mins} minutes in total)? Keep this page open with the screen on until it finishes.`)) return
+    // batches of 10: a few seconds between emails, then a break after each batch (1 min, 2 min, 3 min...)
+    const BATCH = 10
+    const batches = Math.ceil(list.length / BATCH)
+    const breakMins = (batches - 1) * batches / 2
+    const mins = Math.ceil(breakMins + (list.length * 7) / 60)
+    if (!list.length || !window.confirm(`Send ${list.length} approved emails in batches of ${BATCH}, with a break after each batch (1 minute, then 2, then 3...)? About ${mins} minutes in total. Keep this page open with the screen on until it finishes.`)) return
     stopRef.current = false
     // keep the phone screen on while sending (where the browser allows it)
     let lock = null
@@ -2224,15 +2229,18 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
       try { r = await sendEmailNow({ id: o.id }) } catch (e) { r = { error: 'Network problem, try again.' } }
       if (r?.error) { failed++; setBulk((b) => ({ ...b, [o.id]: { state: 'error', msg: r.error } })) }
       else { ok++; setBulk((b) => ({ ...b, [o.id]: { state: 'sent' } })) }
-      // a random 30 to 60 second gap between emails, so Gmail does not treat it as a blast
+      // 5 to 10 seconds between emails; after every 10, a longer break that grows: 1 min, 2 min, 3 min...
       if (i < list.length - 1 && !stopRef.current) {
-        let left = 30 + Math.floor(Math.random() * 31)
+        const endOfBatch = (i + 1) % BATCH === 0
+        let left = endOfBatch ? 60 * ((i + 1) / BATCH) : 5 + Math.floor(Math.random() * 6)
+        setOnBreak(endOfBatch)
         while (left > 0 && !stopRef.current) {
           setNextIn(left)
           await new Promise((res) => setTimeout(res, 1000))
           left--
         }
         setNextIn(0)
+        setOnBreak(false)
       }
     }
     try { await lock?.release() } catch { /* ignore */ }
@@ -2364,7 +2372,7 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
                 {sendingAll ? `Sending ${bulkDone + 1} of ${bulkTotal}...` : `Send all (${sendable.length})`}
               </button>
               {sendingAll && <button type="button" className="btn btn-plain" onClick={() => { stopRef.current = true }}>Stop</button>}
-              {sendingAll && <p className="sub" role="status">{nextIn > 0 ? `${bulkDone + 1} sent. Next email in ${nextIn} seconds.` : 'Sending...'} Keep this page open.</p>}
+              {sendingAll && <p className="sub" role="status">{nextIn > 0 ? (onBreak ? `${bulkDone + 1} sent. Break: next batch in ${Math.floor(nextIn / 60)}:${String(nextIn % 60).padStart(2, '0')}.` : `${bulkDone + 1} sent. Next email in ${nextIn} seconds.`) : 'Sending...'} Keep this page open.</p>}
               {bulkMsg && <p className="sub" role="status">{bulkMsg}</p>}
             </div>
           )}
