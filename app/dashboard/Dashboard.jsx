@@ -2203,11 +2203,16 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
   const [bulkTotal, setBulkTotal] = useState(0)
   const [bulkMsg, setBulkMsg] = useState('')
   const stopRef = useRef(false)
+  const [nextIn, setNextIn] = useState(0)
   const sendable = approved.filter((o) => o.channel === 'email' && leadById[o.lead_id]?.email && !leadById[o.lead_id]?.do_not_contact)
   async function sendAll(only) {
     const list = Array.isArray(only) ? [...only] : [...sendable]
-    if (!list.length || !window.confirm(`Send ${list.length} approved emails now, one by one?`)) return
+    const mins = Math.ceil((list.length - 1) * 45 / 60)
+    if (!list.length || !window.confirm(`Send ${list.length} approved emails, one every 30 to 60 seconds (about ${mins} minutes in total)? Keep this page open with the screen on until it finishes.`)) return
     stopRef.current = false
+    // keep the phone screen on while sending (where the browser allows it)
+    let lock = null
+    try { lock = await navigator.wakeLock?.request('screen') } catch { lock = null }
     setSendingAll(true); setBulkMsg(''); setBulkTotal(list.length); setBulkDone(0)
     let ok = 0, failed = 0
     for (let i = 0; i < list.length; i++) {
@@ -2219,9 +2224,19 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
       try { r = await sendEmailNow({ id: o.id }) } catch (e) { r = { error: 'Network problem, try again.' } }
       if (r?.error) { failed++; setBulk((b) => ({ ...b, [o.id]: { state: 'error', msg: r.error } })) }
       else { ok++; setBulk((b) => ({ ...b, [o.id]: { state: 'sent' } })) }
-      // a short pause between emails, so Gmail does not treat it as a blast
-      if (i < list.length - 1 && !stopRef.current) await new Promise((res) => setTimeout(res, 4000))
+      // a random 30 to 60 second gap between emails, so Gmail does not treat it as a blast
+      if (i < list.length - 1 && !stopRef.current) {
+        let left = 30 + Math.floor(Math.random() * 31)
+        while (left > 0 && !stopRef.current) {
+          setNextIn(left)
+          await new Promise((res) => setTimeout(res, 1000))
+          left--
+        }
+        setNextIn(0)
+      }
     }
+    try { await lock?.release() } catch { /* ignore */ }
+    setNextIn(0)
     setSendingAll(false)
     setBulkMsg(`${ok} sent${failed ? `, ${failed} not sent (reason shown on each)` : ''}${stopRef.current ? '. Stopped.' : '.'}`)
     router.refresh()
@@ -2349,6 +2364,7 @@ function Approvals({ drafts, approved, leadById, isAdmin, onOpen, onApproveAll, 
                 {sendingAll ? `Sending ${bulkDone + 1} of ${bulkTotal}...` : `Send all (${sendable.length})`}
               </button>
               {sendingAll && <button type="button" className="btn btn-plain" onClick={() => { stopRef.current = true }}>Stop</button>}
+              {sendingAll && <p className="sub" role="status">{nextIn > 0 ? `${bulkDone + 1} sent. Next email in ${nextIn} seconds.` : 'Sending...'} Keep this page open.</p>}
               {bulkMsg && <p className="sub" role="status">{bulkMsg}</p>}
             </div>
           )}
