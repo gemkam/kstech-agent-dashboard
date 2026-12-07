@@ -1410,6 +1410,7 @@ function ReportsPage({ reportData, live, clientName, leads, outreach, onFind }) 
           {error && <p className="error">{error}</p>}
         </section>
       </div>
+      <GrandSearch leads={leads} outreach={outreach} clientName={clientName} />
       <AllLeadsReport leads={leads} outreach={outreach} clientName={clientName} />
       <SearchReports leads={leads} outreach={outreach} clientName={clientName} showEmpty />
     </div>
@@ -4255,6 +4256,107 @@ function sentKind(outs) {
   if (list.some((o) => !isResumeMsg(o))) k.push('Portfolio')
   return k.join(', ')
 }
+// Grand search: every search from day one, by date. Only emails that were sent and reached the company
+// (bounced ones left out). Tick dates or searches, then open them as one PDF.
+function GrandSearch({ leads, outreach, clientName }) {
+  const leadById = useMemo(() => Object.fromEntries(leads.map((l) => [l.id, l])), [leads])
+  const days = useMemo(() => {
+    const searches = {}
+    for (const o of outreach) {
+      if (o.channel !== 'email' || !(o.sent_at || ['sent', 'replied', 'no_reply'].includes(o.status))) continue
+      const l = leadById[o.lead_id]
+      if (!l || /Email bounced/i.test(l.notes || '')) continue
+      const at = l.created_at || o.sent_at
+      const dayKey = String(at).slice(0, 10)
+      const key = l.search_run_id || l.search_label || `day-${dayKey}`
+      const s = (searches[key] ||= { key, day: dayKey, at, label: l.search_label ? String(l.search_label).replace(/^[^:]{2,40}:\s*/, '') : 'Earlier search (before searches were named)', country: searchCountry(l), rows: [] })
+      if (at < s.at) s.at = at
+      if (s.rows.some((r) => r.leadId === l.id)) continue
+      s.rows.push({ leadId: l.id, name: l.business_name, email: l.email, kind: isResumeMsg(o) ? 'Resume' : 'Portfolio', sent: o.sent_at ? fmtDate(o.sent_at) : '' })
+    }
+    const byDay = {}
+    for (const s of Object.values(searches)) (byDay[s.day] ||= { day: s.day, searches: [] }).searches.push(s)
+    const list = Object.values(byDay).sort((a, b) => b.day.localeCompare(a.day))
+    list.forEach((d) => d.searches.sort((a, b) => String(a.at).localeCompare(String(b.at))))
+    return list
+  }, [outreach, leadById])
+  const [open, setOpen] = useState(false)
+  const [openDay, setOpenDay] = useState({})
+  const [openSearch, setOpenSearch] = useState({})
+  const [picked, setPicked] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const all = days.flatMap((d) => d.searches)
+  const total = all.reduce((n, s) => n + s.rows.length, 0)
+  const pickedList = all.filter((s) => picked[s.key])
+  const pickedCount = pickedList.reduce((n, s) => n + s.rows.length, 0)
+  const dayOn = (d) => d.searches.every((s) => picked[s.key])
+  const toggleDay = (d) => { const on = !dayOn(d); setPicked((p) => { const n = { ...p }; d.searches.forEach((s) => { n[s.key] = on }); return n }) }
+  const allOn = all.length > 0 && all.every((s) => picked[s.key])
+  const toggleAll = () => { const on = !allOn; setPicked(Object.fromEntries(all.map((s) => [s.key, on]))) }
+  const dateLabel = (k) => new Date(`${k}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+  async function pdf() {
+    setBusy(true); setError('')
+    try {
+      const rows = pickedList.flatMap((s) => s.rows.map((r) => ({ ...r, search: `${s.country}: ${s.label}`, searchDate: dateLabel(s.day), searchKey: s.key })))
+      const { downloadDelivered } = await import('@/lib/searchReport')
+      const label = allOn ? 'All searches from day one' : `${pickedList.length} search${pickedList.length === 1 ? '' : 'es'} selected`
+      await downloadDelivered({ rows, clientName, label })
+    } catch { setError('Could not create the PDF. Try again.') }
+    setBusy(false)
+  }
+  if (!all.length) return null
+  return (
+    <section className="panel search-reports" aria-label="Grand search">
+      <button type="button" className="search-group-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="search-group-title">{open ? '▾' : '▸'} Grand search <span className="count">{total}</span></span>
+        <span className="sub">{total} emails delivered from {all.length} searches on {days.length} days, since {dateLabel(days[days.length - 1].day)}. Bounced emails are left out.</span>
+      </button>
+      {open && (
+        <>
+          <div className="search-group-actions">
+            <label className="mb-check"><input type="checkbox" checked={allOn} onChange={toggleAll} /> <span>Select all</span></label>
+            <button type="button" className="btn btn-primary" disabled={busy || !pickedCount} onClick={pdf}>
+              {busy ? 'Creating PDF...' : pickedCount ? `Open PDF (${pickedCount} emails)` : 'Tick searches to open the PDF'}
+            </button>
+          </div>
+          {error && <p className="error">{error}</p>}
+          {days.map((d) => {
+            const n = d.searches.reduce((x, s) => x + s.rows.length, 0)
+            return (
+              <div key={d.day} className="search-group">
+                <div className="grand-row">
+                  <input type="checkbox" checked={dayOn(d)} onChange={() => toggleDay(d)} aria-label={`Select ${dateLabel(d.day)}`} />
+                  <button type="button" className="search-group-head" onClick={() => setOpenDay((m) => ({ ...m, [d.day]: !m[d.day] }))}>
+                    <span className="search-group-title">{openDay[d.day] ? '▾' : '▸'} {dateLabel(d.day)}</span>
+                    <span className="sub">{d.searches.length} search{d.searches.length === 1 ? '' : 'es'}, {n} emails delivered</span>
+                  </button>
+                </div>
+                {openDay[d.day] && d.searches.map((s, i) => (
+                  <div key={s.key} className="grand-search">
+                    <div className="grand-row">
+                      <input type="checkbox" checked={Boolean(picked[s.key])} onChange={() => setPicked((p) => ({ ...p, [s.key]: !p[s.key] }))} aria-label={`Select search ${i + 1}`} />
+                      <button type="button" className="search-group-head" onClick={() => setOpenSearch((m) => ({ ...m, [s.key]: !m[s.key] }))}>
+                        <span><strong>{openSearch[s.key] ? '▾' : '▸'} Search {i + 1}: {s.country}</strong> <span className="count">{s.rows.length}</span></span>
+                        <span className="sub">{fmtDateTime(s.at)} · {s.label}</span>
+                      </button>
+                    </div>
+                    {openSearch[s.key] && (
+                      <ul className="highlight-list">
+                        {s.rows.map((r) => <li key={r.leadId} className="sub">{r.name} · {r.email} · {r.kind}{r.sent ? ` · sent ${r.sent}` : ''}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )
+          })}
+        </>
+      )}
+    </section>
+  )
+}
+
 function AllLeadsReport({ leads, outreach, clientName }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
