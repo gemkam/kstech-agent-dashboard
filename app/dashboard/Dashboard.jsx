@@ -1389,6 +1389,7 @@ function ReportsPage({ reportData, live, clientName, leads, outreach, onFind }) 
   const hasResults = live.items.length > 0 && live.status !== 'loading'
   return (
     <div className="reports">
+      <GrandSearch leads={leads} outreach={outreach} clientName={clientName} />
       <div className="report-cards">
         <section className="panel report-card">
           <span className="report-kicker">Company report</span>
@@ -1410,7 +1411,6 @@ function ReportsPage({ reportData, live, clientName, leads, outreach, onFind }) 
           {error && <p className="error">{error}</p>}
         </section>
       </div>
-      <GrandSearch leads={leads} outreach={outreach} clientName={clientName} />
       <AllLeadsReport leads={leads} outreach={outreach} clientName={clientName} />
       <SearchReports leads={leads} outreach={outreach} clientName={clientName} showEmpty />
     </div>
@@ -4280,7 +4280,7 @@ function GrandSearch({ leads, outreach, clientName }) {
     list.forEach((d) => d.searches.sort((a, b) => String(a.at).localeCompare(String(b.at))))
     return list
   }, [outreach, leadById])
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const [openDay, setOpenDay] = useState({})
   const [openSearch, setOpenSearch] = useState({})
   const [picked, setPicked] = useState({})
