@@ -3760,6 +3760,13 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           // own resume: name, mobile and location are always Kamran's; candidates keep what their resume says
           phone: a.candidateId ? (r.phone || '') : OWNER_PHONE, location: a.candidateId ? (r.location || '') : OWNER_LOCATION,
           cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country, roles: r.roles || [] }
+        // no job title picked yet: start with the one at the top of the resume (its headline),
+        // so the company types fit the resume instead of "Any"
+        if (!a.role && analysis.roles.length) {
+          const h = String(r.headline || '').toLowerCase()
+          const pick = analysis.roles.find((x) => h.includes(String(x).toLowerCase())) || analysis.roles[0]
+          if (pick) a = { ...a, role: pick }
+        }
         // a job title picked before keeps its companies after a new analysis
         if (a.role) {
           analysis.allTargets = analysis.targets
@@ -3776,10 +3783,12 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     } catch { onChange({ ...a, analysis: { error: 'Could not read the file. Try again.', targets: [] } }) }
     setAnalyzing(false)
   }
-  // After the resume is analysed for a country, convert it to that country's ATS format by itself,
-  // so every email carries the ATS version (the original stays saved and can be restored)
+  // ATS conversion is optional now: it runs only when "Convert" is tapped (Kamran's choice, Dec 2026).
+  // The resume is always analysed; the original file is what goes out unless he converts it.
   const convertedFor = useRef('')
+  const AUTO_CONVERT = false
   useEffect(() => {
+    if (!AUTO_CONVERT) return
     const a = attachment
     if (!a?.url || a.kind !== 'resume' || analyzing || converting || disabled) return
     if (!a.analysis || a.analysis.error || a.analysis.forCountry !== country) return
@@ -3990,7 +3999,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
             ? <p className="file-status file-status-busy">⏳ Converting to {targetFormat?.label || 'ATS'} format...</p>
             : <div className="agent-actions">
                 {attachment.converted?.code !== country && (
-                  <button type="button" className="btn btn-brass" disabled={disabled} onClick={convert}>Convert to {target.name} format</button>
+                  <button type="button" className="btn btn-quiet" disabled={disabled} onClick={convert}>Convert to {target.name} ATS format (optional)</button>
                 )}
                 {attachment.original && <button type="button" className="link-btn small" disabled={disabled} onClick={useOriginal}>Use my original resume</button>}
                 {attachment.converted && <a className="link-btn small" href={attachment.url} target="_blank" rel="noreferrer">Open converted PDF</a>}
