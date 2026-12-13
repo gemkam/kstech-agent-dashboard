@@ -3686,7 +3686,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     setConverting(true); setMsg('')
     try {
       const src = attachment.original || { url: attachment.url, name: attachment.name, path: attachment.path }
-      const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'convert', url: src.url, country }) })
+      const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'convert', url: src.url, name: src.name, country }) })
       const d = await res.json().catch(() => ({}))
       if (!res.ok || d.error) throw new Error(d.error || `HTTP ${res.status}`)
       // fill any empty email boxes (name, phone, location) from what the converter read

@@ -56,7 +56,7 @@ export async function POST(request) {
       const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
       if (!url.startsWith(base) || url.length > 500) return NextResponse.json({ error: 'Only files uploaded here can be converted.' }, { status: 400 })
       const folder = url.slice(base.length).split('/')[0]
-      return NextResponse.json(await convertResume({ url, country: String(body.country || 'OM').slice(0, 2), folder, supabase }))
+      return NextResponse.json(await convertResume({ url, country: String(body.country || 'OM').slice(0, 2), folder, supabase, originalName: String(body.name || '').slice(0, 150) }))
     }
     // Which extra sources have keys set in Vercel (no key values are sent)
     if (body.action === 'sources') {
