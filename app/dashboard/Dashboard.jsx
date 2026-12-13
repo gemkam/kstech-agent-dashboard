@@ -11,6 +11,8 @@ import { COUNTRIES, DEFAULT_COUNTRY, countryOf, cvFormatFor, phoneInCountry, DIR
 import { targetsForRole } from '@/lib/roleTargets'
 // your own resumes always go out under your name, whichever resume is used
 const OWNER_NAME = 'Kamran Zia Siddiquee'
+const OWNER_PHONE = '+968 9731 2049'
+const OWNER_LOCATION = 'Al Khuwair, Muscat, Oman'
 import { FORMATS as CV_FORMATS } from '@/lib/cv/formats'
 import { isResumeMsg } from '@/lib/msgKind'
 import {
@@ -3754,7 +3756,9 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
       else {
         const analysis = { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
-          person: a.candidateName || OWNER_NAME, headline: r.headline, highlights: r.highlights || [], phone: r.phone || '', location: r.location || '',
+          person: a.candidateName || OWNER_NAME, headline: r.headline, highlights: r.highlights || [],
+          // own resume: name, mobile and location are always Kamran's; candidates keep what their resume says
+          phone: a.candidateId ? (r.phone || '') : OWNER_PHONE, location: a.candidateId ? (r.location || '') : OWNER_LOCATION,
           cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country, roles: r.roles || [] }
         // a job title picked before keeps its companies after a new analysis
         if (a.role) {
@@ -3798,6 +3802,12 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     analyze(a)
   }, [country, attachment?.url, attachment?.analysis?.forCountry]) // eslint-disable-line react-hooks/exhaustive-deps
   const an = attachment?.analysis
+  // older saved resumes: make sure your own resume always signs off with your fixed details
+  useEffect(() => {
+    if (attachment?.kind !== 'resume' || attachment.candidateId || !an || an.error) return
+    if (an.person !== OWNER_NAME || an.phone !== OWNER_PHONE || an.location !== OWNER_LOCATION)
+      onChange({ ...attachment, analysis: { ...an, person: OWNER_NAME, phone: OWNER_PHONE, location: OWNER_LOCATION } })
+  }, [attachment?.url, an?.person, an?.phone, an?.location]) // eslint-disable-line react-hooks/exhaustive-deps
   const targets = an?.targets || []
   const setTargets = (list) => onChange({ ...attachment, analysis: { ...(an || {}), targets: list } })
   const cap = (t) => t[0].toUpperCase() + t.slice(1)
@@ -4132,7 +4142,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           <button type="button" className="link-btn small" disabled={disabled} onClick={() => analyze(attachment)}>Analyze again</button>
         </div>
       )}
-      {attachment && an && !an.error && (
+      {attachment && an && !an.error && !(attachment.kind === 'resume' && !attachment.candidateId) && (
         <label className="audience-pick">
           <span className="sub">{attachment.kind === 'resume' ? 'Name used in the emails' : 'Company name used in the emails'}</span>
           <input defaultValue={(attachment.kind === 'resume' && !attachment.candidateId ? OWNER_NAME : an.person) || ''} key={`${attachment.url}-${an.person || ''}`} disabled={disabled} maxLength={80}
@@ -4148,6 +4158,8 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
               placeholder="e.g. IT Operations professional with 17 years of experience at UTAS Muscat"
               onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.headline || '')) onChange({ ...attachment, analysis: { ...an, headline: v } }) }} />
           </label>
+          {attachment.candidateId ? (
+            <>
           <label className="audience-pick">
             <span className="sub">Mobile number (under Best regards)</span>
             <input defaultValue={an.phone || ''} key={`${attachment.url}-ph-${an.phone || ''}`} disabled={disabled} maxLength={30}
@@ -4160,7 +4172,11 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
               placeholder="e.g. Al Khuwair, Muscat, Oman"
               onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.location || '')) onChange({ ...attachment, analysis: { ...an, location: v } }) }} />
           </label>
-          <p className="sub">Each resume email is a cover letter ending with: Best regards, your full name, mobile number and location.</p>
+            </>
+          ) : (
+            <p className="sub">Signed off as: <strong>{OWNER_NAME}</strong>, {OWNER_PHONE}, {OWNER_LOCATION}</p>
+          )}
+          <p className="sub">Each resume email is a cover letter ending with: Best regards, full name, mobile number and location.</p>
         </>
       )}
       {attachment?.kind === 'portfolio' && <p className="sub">Portfolio emails go only to micro and small companies (1 to 50 staff). Medium and large ones (banks, universities, oil and gas, big chains) are left out. Resume emails go to all sizes.</p>}
