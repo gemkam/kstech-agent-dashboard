@@ -1,0 +1,36 @@
+name: Keep database awake
+
+# Backup to the Vercel daily cron (vercel.json). Runs twice a day so the free
+# Supabase project never pauses, even if Vercel cron misses a run.
+on:
+  schedule:
+    - cron: "41 1 * * *"   # 5:41 am Oman time
+    - cron: "41 13 * * *"  # 5:41 pm Oman time
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Supabase directly
+        env:
+          # Public (publishable) key, already shipped in the app's browser code.
+          SB_URL: https://cenmztxrxkmkdbbiuhiz.supabase.co
+          SB_KEY: sb_publishable_OssaSRxk2pon0RkQcp2dxw__FcVnV_B
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -m 30 \
+              "$SB_URL/rest/v1/candidates?select=id&limit=1" \
+              -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY")
+            echo "Supabase answered: $code"
+            # 200 or 401/403 (row security) all mean the database answered.
+            case "$code" in 200|401|403) exit 0;; esac
+            sleep 20
+          done
+          echo "Supabase did not answer"; exit 1
+
+      - name: Ping the app's keepalive
+        if: always()
+        run: |
+          curl -s -m 30 https://kstech-agent-dashboard.vercel.app/api/keepalive || true
