@@ -24,7 +24,9 @@ export async function GET(request) {
     // A real database query counts as activity, even if row security returns no rows.
     const { error } = await supabase.from('candidates').select('id').limit(1)
     const ms = Date.now() - started
-    if (error) {
+    // A Postgres error code (e.g. 42501 permission denied) means the database
+    // itself answered, so it is awake. Only errors without a code mean it is down.
+    if (error && !error.code) {
       console.warn('[keepalive] database answered with an error', error.message)
       return NextResponse.json({ ok: false, ms, error: error.message }, { status: 502 })
     }
