@@ -1,6 +1,5 @@
 import { Plus_Jakarta_Sans, Sora } from 'next/font/google'
 import './globals.css'
-import InstallApp from './InstallApp'
 
 const sans = Plus_Jakarta_Sans({ subsets: ['latin'], display: 'swap', variable: '--font-sans' })
 const serif = Sora({ subsets: ['latin'], weight: ['500', '600', '700'], display: 'swap', variable: '--font-serif' })
@@ -27,7 +26,7 @@ export default function RootLayout({ children }) {
         {/* apply the saved light/dark choice before the page paints */}
         <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('ks-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}" }} />
       </head>
-      <body>{children}<InstallApp /></body>
+      <body>{children}</body>
     </html>
   )
 }

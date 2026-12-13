@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import InstallApp from '@/app/InstallApp'
 import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
@@ -1272,7 +1273,10 @@ export default function Dashboard({
         <header className="app-top">
           <span className="brand-mark mobile-only" aria-hidden="true">KS</span>
           <div className="app-top-title">
-            <h1 className="page-title">{current.label}</h1>
+            <div className="title-row">
+              <h1 className="page-title">{current.label}</h1>
+              <InstallApp />
+            </div>
             <p className="sub desktop-only">{current.hint}</p>
           </div>
           <div className="app-top-right">

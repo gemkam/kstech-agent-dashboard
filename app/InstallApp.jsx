@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 export default function InstallApp() {
   const [prompt, setPrompt] = useState(null)
@@ -39,10 +40,10 @@ export default function InstallApp() {
   return (
     <>
       <button type="button" className="install-app" onClick={install} aria-label="Install the KS Tech Leads app">
-        <img src="/icon-192.png" alt="" width="28" height="28" />
-        Install App
+        <img src="/icon-192.png" alt="" width="16" height="16" />
+        Install
       </button>
-      {help && (
+      {help && createPortal(
         <div className="install-help" onClick={(e) => { if (e.target === e.currentTarget) setHelp(null) }}>
           <div className="install-card">
             <div className="install-head">
@@ -52,7 +53,8 @@ export default function InstallApp() {
             <ol>{help.map((s) => <li key={s}>{s}</li>)}</ol>
             <button type="button" className="btn" onClick={() => setHelp(null)}>Got it</button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   )
