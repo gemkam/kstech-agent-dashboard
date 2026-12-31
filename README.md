@@ -36,6 +36,13 @@ Security is enforced by Supabase row-level security, not by the app.
 - Duplicates: every new lead is checked against the same company's leads (name, phone last 8 digits, email). A match is tagged "Possible duplicate"; if the older one is on the do-not-contact list, the new one is too.
 - Follow-ups: due 3 days after "I've sent it". Closed automatically when the lead is marked Replied, Meeting, Won or Lost. Clients can mark them done.
 
+## Create profile (self sign-up)
+- Run supabase/2026-12-31_create_profile.sql once in the Supabase SQL Editor. Keep "Allow new users to sign up" OFF.
+- Login page > Create profile makes a login and one company owned by that person (clients.owner_id).
+- They have full control of their own profile only: search, leads, approve, send, follow-ups, reports, delete.
+- They send from their own mailbox after tapping Allow. KS Tech's mailboxes are never used for them, and the admin cannot use theirs.
+- Daily limits per profile are in app/api/search/route.js (DAILY). Switch a person off on /admin: No company, Save.
+
 ## Adding a client
 1. /admin: Add company.
 2. Supabase: Add user with the client's email and a password.

@@ -1132,3 +1132,21 @@ h2 { font-size: 1.15rem; }
 .grand-row { display: flex; align-items: flex-start; gap: 0.6rem; }
 .grand-row input[type=checkbox] { margin-top: 0.55rem; width: 1.15rem; height: 1.15rem; flex: none; }
 .grand-search { margin: 0.4rem 0 0.4rem 1.4rem; padding-left: 0.6rem; border-left: 2px solid var(--line, rgba(0,0,0,0.12)); }
+
+/* Create profile and email permission */
+.login-form fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.9rem; min-width: 0; }
+.login-form legend { font-weight: 600; padding: 0 0 0.6rem; }
+.login-create { width: 100%; min-height: 46px; }
+.permission { border: 1px solid var(--hair-2); border-radius: 12px; padding: 1rem; margin-top: 0.8rem; max-width: 32rem; }
+.permission h3 { margin: 0 0 0.6rem; overflow-wrap: anywhere; }
+.permission ul { margin: 0 0 0.6rem; padding-left: 1.1rem; }
+.permission li { margin-bottom: 0.3rem; }
+.how-to { margin: 0; padding-left: 1.1rem; }
+.danger-link { color: var(--lost); margin-top: 0.8rem; }
+
+/* Phones: the Find page never runs past the right edge */
+@media (max-width: 640px) {
+  .agent > *, .agent-bar > *, .agent-info, .search-help, .search-help > * { min-width: 0; max-width: 100%; }
+  .content select { max-width: 100%; min-width: 0; }
+  .agent .radius { min-width: 0; max-width: 100%; }
+}

@@ -71,7 +71,7 @@ export async function reviewOutreach({ id, action, message, subject }) {
 // Admin: take back an approved email before it is sent (e.g. wrong company). The lead is marked Skipped.
 export async function rejectApproved({ id }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can reject emails.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can reject emails.' }
   const { data: o } = await supabase.from('outreach').select('id, lead_id, client_id, status, leads(business_name, status)').eq('id', id).single()
   if (!o) return { error: 'Email not found.' }
   if (o.status !== 'approved') return { error: o.status === 'sent' ? 'Already sent, it cannot be taken back.' : 'This email is not in the approved list.' }
@@ -115,7 +115,7 @@ export async function markSent({ id }) {
     outreach_id: o.id,
     client_id: o.client_id,
     due_date: due,
-    draft_message: followupText({ kind: o.file_kind, name: o.leads?.business_name, round: 1 }),
+    draft_message: followupText({ kind: o.file_kind, name: o.leads?.business_name, round: 1, me: await senderOf(supabase, o.client_id) }),
   })
   await supabase.from('agent_events').insert({
     client_id: o.client_id,
@@ -127,8 +127,18 @@ export async function markSent({ id }) {
 }
 
 // Which Gmail sends: resume emails from the personal Gmail, everything else from the company Gmail
-async function accountForKind(supabase, fileKind, candidateId) {
+async function accountForKind(supabase, fileKind, candidateId, clientId) {
   const { envAccount, decrypt } = await import('@/lib/mailAccounts')
+  // someone's own profile: only their own mailbox, never KS Tech's
+  const me = await senderOf(supabase, clientId)
+  if (me) {
+    const { data: own } = await supabase.from('mail_accounts').select('*').eq('client_id', me.clientId).order('created_at')
+    const w = fileKind === 'resume' ? 'resume' : 'company'
+    const r = (own || []).find((x) => x.purpose === w) || (own || []).find((x) => x.purpose === 'any') || (own || [])[0]
+    if (!r) return { error: 'Connect your email first: Settings > My email.' }
+    try { return { acc: { email: r.email, display_name: r.display_name || (w === 'resume' ? me.name : me.company), provider: r.provider, host: r.smtp_host, port: r.smtp_port, pass: decrypt(r.secret) } } }
+    catch { return { error: 'Could not unlock your email. Connect it again on Settings > My email.' } }
+  }
   // a candidate's CV always goes from his own Gmail
   if (candidateId) {
     const { data: c } = await supabase.from('candidates').select('name, email, mail_account_id').eq('id', candidateId).single()
@@ -139,8 +149,8 @@ async function accountForKind(supabase, fileKind, candidateId) {
     catch { return { error: `Could not unlock ${c.name}'s Gmail. Add his app password again.` } }
   }
   const want = fileKind === 'resume' ? 'resume' : 'company'
-  const { data: list } = await supabase.from('mail_accounts').select('id, email, display_name, provider, smtp_host, smtp_port, secret, purpose').order('created_at')
-  const rows = list || []
+  const { data: list } = await supabase.from('mail_accounts').select('*').order('created_at')
+  const rows = (list || []).filter((x) => !x.client_id)
   const fixed = want === 'resume' ? 'gemkam@gmail.com' : 'kzstech000@gmail.com'
   const r = rows.find((x) => x.email === fixed) || rows.find((x) => x.purpose === want)
   if (r) {
@@ -152,12 +162,17 @@ async function accountForKind(supabase, fileKind, candidateId) {
 }
 
 // Short, warm follow-up. Round 1 eight days after the first email, round 2 two weeks after that.
-function followupText({ kind, name, round = 1 }) {
+function followupText({ kind, name, round = 1, me = null }) {
   const co = englishName(name) || 'your team'
   if (kind === 'resume') {
     return round === 1
       ? `Good day! I hope you are doing well. I am following up on my application to ${co} last week, with my CV attached. I would be truly grateful for a few minutes of your time, even a short call, whenever it suits you.\n\nThank you for your kind consideration.`
       : `Good day! Just a gentle reminder about my application to ${co}. I am still very keen to be part of your team, and I would be happy to meet at any time that suits you.\n\nThank you once again.`
+  }
+  if (me) {
+    return round === 1
+      ? `Good day! I hope all is well at ${co}. I am just following up on our company profile I sent earlier. We would be glad to look at what ${co} needs and send you a clear quotation.\n\nWould a short meeting or a quick call this week suit you?\n\nBest regards,\n${me.name}\n${me.company}${me.phone ? `\n${me.phone}` : ''}`
+      : `Good day! A quick last note from our side. If ${co} ever needs us, we are in ${me.location} and happy to meet at a time that suits you.\n\nThank you for your time.\n${me.name}\n${me.company}${me.phone ? `\n${me.phone}` : ''}`
   }
   const en = round === 1
     ? `Good day! I hope all is well at ${co}. I am just following up on our company profile I sent last week. Whatever ${co} needs in IT, we tailor it to your business and budget, at competitive prices with a clear quotation upfront.\n\nWould a short visit or a quick call this week suit you?`
@@ -186,7 +201,7 @@ function isAutoReply({ subject, headers, text }) {
 // Admin: read the Gmail inbox and find real replies to sent emails. Real reply -> lead "Replied", follow-ups stop.
 export async function checkReplies({ clientId }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can check replies.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can check replies.' }
   const since = new Date(Date.now() - 60 * 86400000).toISOString()
   const { data: rows, error } = await supabase.from('outreach')
     .select('id, lead_id, client_id, file_kind, candidate_id, sent_at, status, channel, leads(business_name, email, status)')
@@ -208,10 +223,10 @@ export async function checkReplies({ clientId }) {
   for (const g of groups) {
     const list = g.list
     if (!list.length) continue
-    const picked = await accountForKind(supabase, g.kind, g.cid)
+    const picked = await accountForKind(supabase, g.kind, g.cid, clientId)
     if (picked.error) { problems.push(picked.error); continue }
     const acc = picked.acc
-    const host = IMAP_HOSTS[acc.provider] || IMAP_HOSTS.gmail
+    const host = IMAP_HOSTS[acc.provider] || (acc.provider === 'other' ? String(acc.host).replace(/^smtp\./i, 'imap.') : IMAP_HOSTS.gmail)
     const client = new ImapFlow({ host, port: 993, secure: true, auth: { user: acc.email, pass: acc.pass }, logger: false })
     try {
       await client.connect()
@@ -290,7 +305,7 @@ export async function checkReplies({ clientId }) {
 // Admin: send a due follow-up from the same Gmail, as "Re:" to the first email. A second one is planned two weeks later.
 export async function sendFollowup({ id, message }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can send follow-ups.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can send follow-ups.' }
   const { data: f } = await supabase.from('followups').select('id, lead_id, client_id, outreach_id, draft_message, done').eq('id', id).single()
   if (!f) return { error: 'Follow-up not found.' }
   if (f.done) return { error: 'Already done.' }
@@ -300,10 +315,11 @@ export async function sendFollowup({ id, message }) {
   if (o.leads?.do_not_contact) return { error: 'This business is on the do-not-contact list.' }
   const to = o.leads?.email
   if (!to) return { error: 'This lead has no email address.' }
-  const picked = await accountForKind(supabase, o.file_kind, o.candidate_id)
+  const picked = await accountForKind(supabase, o.file_kind, o.candidate_id, f.client_id)
   if (picked.error) return { error: picked.error }
   const acc = picked.acc
-  const text = String(message || f.draft_message || '').trim() || followupText({ kind: o.file_kind, name: o.leads?.business_name })
+  const me = await senderOf(supabase, f.client_id)
+  const text = String(message || f.draft_message || '').trim() || followupText({ kind: o.file_kind, name: o.leads?.business_name, me })
   const subject = o.subject ? (/^re:/i.test(o.subject) ? o.subject : `Re: ${o.subject}`) : `Following up, ${o.leads?.business_name || ''}`.trim()
   const { makeTransport } = await import('@/lib/mailAccounts')
   const name = o.file_kind === 'resume' ? (o.sender_name || acc.display_name) : (acc.display_name || o.sender_name)
@@ -321,7 +337,7 @@ export async function sendFollowup({ id, message }) {
     await supabase.from('followups').insert({
       lead_id: f.lead_id, outreach_id: f.outreach_id, client_id: f.client_id,
       due_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
-      draft_message: followupText({ kind: o.file_kind, name: o.leads?.business_name, round: 2 }),
+      draft_message: followupText({ kind: o.file_kind, name: o.leads?.business_name, round: 2, me }),
     })
   }
   await supabase.from('agent_events').insert({ client_id: f.client_id, kind: 'send', message: `Follow-up sent to ${o.leads?.business_name || 'lead'} (${now.slice(0, 10)})` })
@@ -341,6 +357,25 @@ function textToHtml(text) {
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#222">${paras.join('')}</div>`
 }
 
+// KS Tech admin, or a person who made their own profile. Row security limits the second one to their own company.
+async function canManage(supabase) {
+  const { data: { user: me } } = await supabase.auth.getUser()
+  if (!me) return false
+  const { data: prof } = await supabase.from('profiles').select('role, client_id').eq('user_id', me.id).single()
+  if (prof?.role === 'admin') return true
+  if (!prof?.client_id) return false
+  const { data: c } = await supabase.from('clients').select('*').eq('id', prof.client_id).single()
+  return Boolean(c?.owner_id) && c.owner_id === me.id
+}
+
+// Who the emails are from: null = KS Tech (Kamran), otherwise the person who owns this profile
+async function senderOf(supabase, clientId) {
+  if (!clientId) return null
+  const { data: c } = await supabase.from('clients').select('*').eq('id', clientId).single()
+  if (!c?.owner_id) return null
+  return { clientId: c.id, company: c.name, name: c.owner_name || c.name, phone: c.owner_phone || '', location: c.owner_location || c.base_area || 'Oman', niche: c.niche || '' }
+}
+
 async function isAdminUser(supabase) {
   const { data: { user: me } } = await supabase.auth.getUser()
   if (!me) return false
@@ -351,18 +386,28 @@ async function isAdminUser(supabase) {
 // Sending accounts: the one in Vercel (GMAIL_USER) plus any added on Settings > Email accounts
 export async function mailReady() {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { ready: false, accounts: [] }
+  if (!(await canManage(supabase))) return { ready: false, accounts: [] }
   const { envAccount, canStore } = await import('@/lib/mailAccounts')
-  const env = envAccount()
-  const { data } = await supabase.from('mail_accounts').select('id, email, display_name, provider, purpose').order('created_at')
+  const { data: { user } } = await supabase.auth.getUser()
+  const { data: prof } = await supabase.from('profiles').select('client_id, role').eq('user_id', user.id).single()
+  const own = prof?.role !== 'admin'
+  const env = own ? null : envAccount()
+  let mq = supabase.from('mail_accounts').select('id, email, display_name, provider, purpose')
+  if (own) mq = mq.eq('client_id', prof.client_id)
+  const { data } = await mq.order('created_at')
   const accounts = [...(env ? [{ id: 'env', email: env.email, display_name: null, provider: 'gmail', purpose: 'any' }] : []), ...(data || []).filter((a) => a.purpose !== 'candidate')]
   return { ready: accounts.length > 0, accounts, canAdd: canStore(), tableReady: Array.isArray(data) }
 }
 
 // Admin: connect another mailbox (email + app password). The connection is tested before it is saved.
-export async function addMailAccount({ email, password, provider, displayName, host, port, purpose }) {
+export async function addMailAccount({ email, password, provider, displayName, host, port, purpose, consent }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can add email accounts.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can add email accounts.' }
+  const { data: { user } } = await supabase.auth.getUser()
+  const { data: prof } = await supabase.from('profiles').select('client_id, role').eq('user_id', user.id).single()
+  const own = prof?.role !== 'admin'
+  // a person's own mailbox is only connected after they tapped Allow
+  if (own && consent !== true) return { error: 'Tap Allow to give permission first.' }
   const { PROVIDERS, canStore, encrypt, makeTransport } = await import('@/lib/mailAccounts')
   if (!canStore()) return { error: 'Add MAIL_SECRET in Vercel first (any long random text), then redeploy.' }
   const addr = clean(email, 120)?.toLowerCase()
@@ -372,6 +417,7 @@ export async function addMailAccount({ email, password, provider, displayName, h
   const p = PROVIDERS[provider]
   const smtp = p ? { host: p.host, port: p.port } : { host: clean(host, 120), port: Number(port) || 587 }
   if (!smtp.host) return { error: 'Enter the SMTP server for this mailbox.' }
+  if (!p && (!/^(?!.*\.(local|internal|localhost)$)([a-z0-9-]+\.)+[a-z]{2,}$/i.test(smtp.host) || ![25, 465, 587, 2525].includes(smtp.port))) return { error: 'That SMTP server or port does not look right.' }
   try {
     const t = await makeTransport({ ...smtp, user: addr, pass })
     await t.verify()
@@ -382,7 +428,9 @@ export async function addMailAccount({ email, password, provider, displayName, h
     email: addr, display_name: clean(displayName, 80), provider: p ? provider : 'other',
     smtp_host: smtp.host, smtp_port: smtp.port, secret: encrypt(pass),
     purpose: ['company', 'resume'].includes(purpose) ? purpose : 'any',
+    ...(own ? { client_id: prof.client_id, consent_at: new Date().toISOString() } : {}),
   }, { onConflict: 'email' })
+  if (error && own) return { error: 'This email could not be saved. It may already be connected to another profile.' }
   if (error) return { error: /relation|does not exist/i.test(error.message) ? 'Run the email accounts SQL in Supabase first.' : 'Could not save the account.' }
   revalidatePath('/dashboard')
   return { ok: true }
@@ -391,7 +439,7 @@ export async function addMailAccount({ email, password, provider, displayName, h
 // Admin: what an account is used for: 'company' (portfolio and company emails), 'resume' (job applications) or 'any'
 export async function setMailPurpose({ id, purpose }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can change email accounts.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can change email accounts.' }
   const p = ['company', 'resume'].includes(purpose) ? purpose : 'any'
   const { error } = await supabase.from('mail_accounts').update({ purpose: p }).eq('id', id)
   if (error) return { error: 'Could not save.' }
@@ -401,7 +449,7 @@ export async function setMailPurpose({ id, purpose }) {
 // Admin: change the sender name of a connected account (no app password needed)
 export async function setSenderName({ id, name }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can change email accounts.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can change email accounts.' }
   const n = String(name || '').trim().slice(0, 80)
   if (!n) return { error: 'Pick a sender name.' }
   const { error } = await supabase.from('mail_accounts').update({ display_name: n }).eq('id', id)
@@ -412,7 +460,7 @@ export async function setSenderName({ id, name }) {
 
 export async function removeMailAccount({ id }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can remove email accounts.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can remove email accounts.' }
   const { error } = await supabase.from('mail_accounts').delete().eq('id', id)
   if (error) return { error: 'Could not remove the account.' }
   revalidatePath('/dashboard')
@@ -422,7 +470,7 @@ export async function removeMailAccount({ id }) {
 // Admin: send an approved email from the chosen account, with its file attached, then record it as sent
 export async function sendEmailNow({ id, accountId }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can send emails.' }
+  if (!(await canManage(supabase))) return { error: 'Only admins can send emails.' }
   const { envAccount, decrypt } = await import('@/lib/mailAccounts')
 
   const { data: o, error } = await supabase.from('outreach').select('*, leads(business_name, email, website, do_not_contact)').eq('id', id).single()
@@ -453,7 +501,7 @@ export async function sendEmailNow({ id, accountId }) {
     } catch { /* no file for this email */ }
   }
 
-  const picked = await accountForKind(supabase, o.file_kind, o.candidate_id)
+  const picked = await accountForKind(supabase, o.file_kind, o.candidate_id, o.client_id)
   if (picked.error) return { error: picked.error }
   const acc = picked.acc
   // candidates: check the mailbox really exists first, so no "address not found" lands in his inbox
@@ -491,8 +539,8 @@ export async function sendEmailNow({ id, accountId }) {
 // (name, type, reason, greeting for HR / GM / admin), with the file attached. They go back to drafts for approval.
 export async function rewriteFileEmails({ clientId, attachment }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can rewrite emails.' }
-  const file = cleanAttachment(attachment)
+  if (!(await canManage(supabase))) return { error: 'Only admins can rewrite emails.' }
+  const file = cleanAttachment(attachment, await senderOf(supabase, clientId))
   if (!file) return { error: 'Upload and analyze the resume or portfolio on Find customers first.' }
   const { contactOf } = await import('@/lib/emailFinder')
   const { emailMatch } = await import('@/lib/emailMatch')
@@ -532,13 +580,14 @@ export async function rewriteFileEmails({ clientId, attachment }) {
 // find the company's email for a resume (HR / GM), then write the cover letter with the resume attached.
 export async function rescueToResume({ id, attachment }) {
   const supabase = createClient()
-  if (!(await isAdminUser(supabase))) return { error: 'Only admins can do this.' }
-  const file = cleanAttachment(attachment)
+  if (!(await canManage(supabase))) return { error: 'Only admins can do this.' }
+  let file = cleanAttachment(attachment)
   if (!file || file.kind !== 'resume') return { error: 'Pick your resume on Find jobs first.' }
   const { data: o } = await supabase.from('outreach')
     .select('id, client_id, status, channel, file_kind, lead_id, leads(id, business_name, website, area, phone, email, category, suggested_service)')
     .eq('id', id).single()
   if (!o || o.status !== 'draft' || o.channel !== 'whatsapp' || o.file_kind) return { skip: true }
+  file = cleanAttachment(attachment, await senderOf(supabase, o.client_id))
   const l = o.leads || {}
   // country from the phone code (Dubai +971 etc.), else Oman
   const { COUNTRIES } = await import('@/lib/countries')
@@ -719,6 +768,10 @@ export async function setDoNotContact({ id, on, reason }) {
     p_on: Boolean(on),
     p_reason: String(reason || '').slice(0, 200) || null,
   })
+  if (!error && data === 'admin_only' && !on && await canManage(supabase)) {
+    const { data: row } = await supabase.from('leads').update({ do_not_contact: false, dnc_reason: null, dnc_at: null, updated_at: new Date().toISOString() }).eq('id', id).select('id')
+    if (row?.length) { revalidatePath('/dashboard'); return { ok: true } }
+  }
   if (error || data !== 'ok') {
     const reasons = {
       admin_only: 'Only KS Tech can take a business off the do-not-contact list.',
@@ -743,6 +796,10 @@ export async function setBaseArea({ clientId, area }) {
 export async function clearDuplicate({ id }) {
   const supabase = createClient()
   const { data, error } = await supabase.rpc('clear_duplicate', { p_lead: id })
+  if ((error || data !== 'ok') && await canManage(supabase)) {
+    const { data: row } = await supabase.from('leads').update({ duplicate_of: null }).eq('id', id).select('id')
+    if (row?.length) { revalidatePath('/dashboard'); return { ok: true } }
+  }
   if (error || data !== 'ok') return { error: 'Only admins can clear this.' }
   revalidatePath('/dashboard')
   return { ok: true }
@@ -820,7 +877,7 @@ export async function addLead(input) {
 // Ready-made first messages for businesses found by the live search (the client still approves each one)
 // Message from the client's business to a likely buyer (audience search)
 // Resume / company portfolio uploaded on Find customers. Only files in our own storage bucket are accepted.
-function cleanAttachment(a) {
+function cleanAttachment(a, me = null) {
   if (!a || !['resume', 'portfolio'].includes(a.kind)) return null
   const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/portfolios/`
   const url = String(a.url || '')
@@ -831,9 +888,9 @@ function cleanAttachment(a) {
     candidateId: cid,
     kind: a.kind, url, fileName: clean(a.name, 120) || 'file',
     // your own resumes always go out as Kamran Zia Siddiquee; candidates keep their own name
-    person: a.kind === 'resume' && !cid ? 'Kamran Zia Siddiquee' : clean(an.person, 80), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
+    person: a.kind === 'resume' && !cid ? (me ? me.name : 'Kamran Zia Siddiquee') : (clean(an.person, 80) || (me ? me.company : null)), headline: clean(an.headline, 120), niche: clean(an.niche, 60),
     role: a.kind === 'resume' ? clean(a.role, 60) : '',
-    phone: clean(an.phone, 30), location: clean(an.location, 80),
+    phone: me ? me.phone : clean(an.phone, 30), location: me ? me.location : clean(an.location, 80), me,
     services: (Array.isArray(an.services) ? an.services : []).map((x) => clean(x, 1000)).filter(Boolean),
     // keep only clean points: no title lines with "|", no broken half sentences
     highlights: (Array.isArray(an.highlights) ? an.highlights : []).map((h) => clean(h, 160)).filter(Boolean)
@@ -913,7 +970,7 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
     // the field from the headline: "IT operations and infrastructure professional" -> "IT operations and infrastructure"
     // your own resume always says Muscat (the file says "Al Khuwair, Muscat, Oman"); a candidate's uses the city before the country
     const parts = String(file.location || '').split(',').map((x) => x.trim()).filter(Boolean)
-    const city = !file.candidateId ? 'Muscat' : noDash(parts.length > 1 ? parts[parts.length - 2] : parts[0] || '')
+    const city = !file.candidateId && !file.me ? 'Muscat' : noDash(parts.length > 1 ? parts[parts.length - 2] : parts[0] || '')
     const field = head.replace(/^(an?|the)\s+/i, '').replace(/\s+(professional|specialist|expert|practitioner|leader|manager|consultant)s?$/i, '').trim()
     // Program or project manager resumes apply as "IT Operations / Program Manager" and get a delivery paragraph
     // a job title picked on Find jobs wins: the letter applies for exactly that position
@@ -932,7 +989,7 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
       [/train|teach|lecturer|instructor/i, 'As a trainer, I have prepared staff and students for Microsoft and Cisco certifications, and I explain technical subjects in a simple, practical way that people remember and use.'],
     ]
     // these paragraphs describe your own background, so a candidate's letter never gets them
-    const roleHit = picked && !file.candidateId ? ROLE_PARA.find(([re]) => re.test(picked)) : null
+    const roleHit = picked && !file.candidateId && !file.me ? ROLE_PARA.find(([re]) => re.test(picked)) : null
     const delivery = pm
       ? 'As a program manager, I plan and lead rollouts from start to finish: requirements gathering, phased delivery around fixed deadlines, risk and fallback planning, vendor coordination, testing, go-live and user training. Every task has a clear owner, and progress is tracked and reported daily.'
       : roleHit ? roleHit[1] : ''
@@ -962,6 +1019,22 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
       body: [`${dear},`, opening, experience, delivery, fit, avail, `${cv} ${ask}`, 'Thank you for your time and consideration.', sign].filter(Boolean).join('\n\n'),
       short: `Good day. ${who ? `I am ${who}${aHead ? `, ${aHead}` : ''}, and ` : ''}I am applying for ${role} at ${name}. My CV is here:\n${file.url}\n\n${sign.replace('Best regards,\n', '')}`,
     }
+  }
+
+  // someone's own profile: their company, their place, only what they said they offer
+  if (file.me) {
+    const me = file.me
+    const co = who || me.company
+    const offer = (file.services || []).length ? file.services.map((x, i) => (i === 0 ? x : lowFirst(x))).join(', ') : (me.niche || file.niche || '')
+    const intro = `We are ${co}, based in ${noDash(me.location)}.`
+    const ask1 = pickFor(name + 'main', [
+      `We would be glad to look at what ${name} needs and send you a clear quotation.`,
+      `Tell us what ${name} needs and we will send you a clear quotation before any work starts.`,
+    ])
+    const sign = ['Best regards,', me.name, co !== me.name ? co : '', me.phone ? `Mobile: ${noDash(me.phone)}` : '', noDash(me.location)].filter(Boolean).join('\n')
+    const p1 = `Good day! ${intro} ${offer ? `We offer ${lowFirst(noDash(offer))}. ` : ''}${ask1}`
+    const p2 = `${attached ? 'Kindly find our company profile attached.' : `Kindly find our company profile here:\n${file.url}\n`} We would be happy to meet at a time that suits you.`
+    return { subject: `${co} for ${name}`.slice(0, 90), body: [`${dear},`, p1, p2, sign].join('\n\n'), short: `${p1}\n\n${file.url}\n\n${sign}` }
   }
 
   // a real local address makes the email look genuine, not spam
@@ -1006,12 +1079,19 @@ function fileMessage({ file, name: rawName, contact, type, why, attached = true 
   }
 }
 
-function audienceMessage({ sender, audienceFor, name, offer }) {
+function audienceMessage({ sender, audienceFor, name, offer, me = null }) {
+  if (me) return ownMessage({ me, name, offer })
   const what = { 'travel agencies': 'travel agency', 'rent a car': 'car rental company', 'training institutes': 'training institute',
     'manpower and recruitment': 'manpower and recruitment company', 'pest control': 'pest control company',
     'office furniture': 'office furniture company', 'corporate catering': 'catering company', 'IT and CCTV': 'IT and CCTV company',
     'printing and signage': 'printing and signage company', 'facility management and cleaning': 'facility management company' }[audienceFor] || 'company'
   return `Good day. We are ${sender}, a Muscat-based ${what}. Many companies like ${name} work with us for ${String(offer || '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()).replace(/\.$/, '')}. We offer corporate rates and one point of contact for your team.\nCould we send you our company profile and rates?`
+}
+
+// first message from someone's own profile
+function ownMessage({ me, name, offer }) {
+  const what = String(offer || me.niche || '').replace(/\.$/, '')
+  return `Good day. I am ${me.name}${me.company !== me.name ? ` from ${me.company}` : ''}, based in ${me.location}.${what ? ` We work in ${lowFirst(what)}` : ' We'}${what ? ' and' : ''} would be glad to help ${name}.\nCould we send you our company profile and rates?\n\nBest regards,\n${me.name}${me.phone ? `\n${me.phone}` : ''}`
 }
 
 function templateMessage({ service, name, type, area, hasWebsite, ref, lang }) {
@@ -1082,14 +1162,15 @@ export async function clearLeads({ clientId, service }) {
 // Admin: save businesses from the live search as leads, optionally with ready-made drafts
 export async function addFoundLeads({ clientId, service, items, withDrafts, searchedNear, runId, searchLabel, attachment, country }) {
   const supabase = createClient()
-  const file = cleanAttachment(attachment)
+  const me = await senderOf(supabase, clientId)
+  const file = cleanAttachment(attachment, me)
   const svc = ['leadgen', 'quotes', 'booking'].includes(service) ? service : 'leadgen'
   // only Oman businesses: skip any listing whose number is not +968
   const omanOk = (ph) => { const d = String(ph || '').split(/[;,/|]/)[0].replace(/[^\d+]/g, ''); return !d || (d.startsWith('+') ? d.startsWith('+968') : d.startsWith('00') ? d.startsWith('00968') : (d.startsWith('968') || d.length <= 8)) }
   // searching another country: its own phone numbers are fine (the Oman-only check would drop every listing)
   const cc = /^[A-Z]{2}$/.test(String(country || '')) ? country : 'OM'
   const phoneOk = (ph) => cc === 'OM' ? omanOk(ph) : phoneInCountry(ph, cc)
-  const list = (Array.isArray(items) ? items.slice(0, 300) : []).filter((b) => phoneOk(b?.phone) && phoneOk(b?.whatsapp) && !NEVER_LEAD.test(`${b?.name || ''} ${b?.website || ''} ${b?.email || ''}`))
+  const list = (Array.isArray(items) ? items.slice(0, 300) : []).filter((b) => phoneOk(b?.phone) && phoneOk(b?.whatsapp) && (me || !NEVER_LEAD.test(`${b?.name || ''} ${b?.website || ''} ${b?.email || ''}`)))
   let added = 0, drafts = 0, dup = 0, blocked = 0, noFile = 0
   const { data: client } = await supabase.from('clients').select('name, slug').eq('id', clientId).single()
   // KS Tech's own account searching for another company: leave the sender for you to fill in before approving
@@ -1123,7 +1204,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
       source: clean(b.source, 30) || 'openstreetmap',
       problem_found: gaps[0] || null,
       problem_evidence: gaps.length ? `Public map listing: ${gaps.join(', ').toLowerCase()}` : null,
-      suggested_service: b.audienceFor ? clean(b.offer, 160) : svc === 'quotes' ? 'Quote follow-up agent' : svc === 'booking' ? 'Booking agent' : (b.website ? 'Online booking and WhatsApp ordering' : 'Website with WhatsApp ordering'),
+      suggested_service: b.audienceFor ? clean(b.offer, 160) : me ? clean(me.niche, 160) : svc === 'quotes' ? 'Quote follow-up agent' : svc === 'booking' ? 'Booking agent' : (b.website ? 'Online booking and WhatsApp ordering' : 'Website with WhatsApp ordering'),
       why_chosen: (b.size?.label ? `${clean(b.size.label, 10)} company (estimated ${clean(b.size.staff, 20)}). ` : '') + (b.audienceFor ? `${b.type || 'Business'}, a likely ${b.audienceFor === 'your resume' ? 'employer' : 'buyer'} for ${clean(b.audienceFor, 60)}: ${clean(b.offer, 160)}. ${b.km == null ? 'Listed on Yellow Pages Oman.' : `About ${Number(b.km).toFixed(1)} km from ${searchedNear || 'the search area'}.`}` : `${b.type || 'Business'} ${b.km == null ? 'listed on Yellow Pages Oman' : `about ${Number(b.km).toFixed(1)} km from ${searchedNear || 'the search area'}`}.${gaps.length ? ' ' + gaps.join('. ') + '.' : ''}`),
       score: Number.isFinite(Number(b.score)) ? Math.max(1, Math.min(10, Math.round(Number(b.score)))) : null,
       status: 'new',
@@ -1177,7 +1258,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
     // Resume / portfolio search: only an email with the file attached. Never a sales message,
     // and never WhatsApp (it cannot carry the file). The lead stays saved for a visit or a call.
     if (/^your (resume|portfolio)$/.test(String(b.audienceFor || ''))) { noFile++; continue }
-    const langs = b.audienceFor ? ['en'] : /pakistan|lahori|karachi|kolachi|peshawari|multani/i.test(`${name} ${b.cuisine || ''}`) ? ['en', 'ur'] : ['en']
+    const langs = b.audienceFor || me ? ['en'] : /pakistan|lahori|karachi|kolachi|peshawari|multani/i.test(`${name} ${b.cuisine || ''}`) ? ['en', 'ur'] : ['en']
     for (const lang of langs) {
       const { error: dErr } = await supabase.from('outreach').insert({
         lead_id: lead.id,
@@ -1185,7 +1266,7 @@ export async function addFoundLeads({ clientId, service, items, withDrafts, sear
         channel,
         language: lang,
         subject: channel === 'email' ? (b.audienceFor ? `Corporate rates for ${name}` : `Quick idea for ${name}`) : null,
-        message_draft: b.audienceFor ? audienceMessage({ sender, audienceFor: b.audienceFor, name, offer: b.offer }) : templateMessage({ service: svc, name, type: b.type || 'business', area: row.area, hasWebsite: Boolean(b.website), ref: lead.ref_code, lang }),
+        message_draft: b.audienceFor ? audienceMessage({ sender, audienceFor: b.audienceFor, name, offer: me ? null : b.offer, me }) : me ? ownMessage({ me, name }) : templateMessage({ service: svc, name, type: b.type || 'business', area: row.area, hasWebsite: Boolean(b.website), ref: lead.ref_code, lang }),
         status: 'draft',
       })
       if (!dErr) drafts++
@@ -1235,6 +1316,41 @@ export async function setResult({ id, status, note }) {
   }
   revalidatePath('/dashboard')
   return { ok: true }
+}
+
+// ---------- My profile: people who made their own profile on the login page ----------
+
+export async function saveMyProfile({ name, phone, location, company, niche }) {
+  const supabase = createClient()
+  const { data, error } = await supabase.rpc('save_my_profile', { p_name: name || '', p_phone: phone || '', p_location: location || '', p_company: company || '', p_niche: niche || '' })
+  if (error || data !== 'ok') return { error: data === 'no_name' ? 'Enter your name.' : 'Could not save your profile. Try again.' }
+  revalidatePath('/dashboard')
+  return { ok: true }
+}
+
+// Deletes this person's files, leads, emails, mailbox, company and login. Nobody else's data is touched.
+export async function deleteMyProfile({ confirm }) {
+  if (confirm !== 'DELETE') return { error: 'Type DELETE to confirm.' }
+  const supabase = createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'Sign in first.' }
+  const { data: prof } = await supabase.from('profiles').select('client_id, role').eq('user_id', user.id).single()
+  if (prof?.role === 'admin' || !prof?.client_id || !(await canManage(supabase))) return { error: 'Only your own profile can be deleted here.' }
+  const box = supabase.storage.from('portfolios')
+  for (const dir of [`${prof.client_id}/outreach`, prof.client_id]) {
+    for (let i = 0; i < 20; i++) {
+      const { data: list, error } = await box.list(dir, { limit: 100 })
+      if (error) return { error: 'Could not delete your files. Nothing else was deleted, try again.' }
+      const paths = (list || []).filter((f) => f.id).map((f) => `${dir}/${f.name}`)
+      if (!paths.length) break
+      const { data: gone, error: rmErr } = await box.remove(paths)
+      if (rmErr || !gone?.length) return { error: 'Could not delete your files. Your profile is still here, try again.' }
+    }
+  }
+  const { data, error } = await supabase.rpc('delete_my_profile')
+  if (error || data !== 'ok') return { error: 'Your files were deleted but the profile was not. Try again.' }
+  await supabase.auth.signOut().catch(() => {})
+  redirect('/login')
 }
 
 export async function signOut() {

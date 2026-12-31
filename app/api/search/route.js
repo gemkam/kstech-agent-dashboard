@@ -7,6 +7,8 @@ import { analyzeFile, targetsForJob } from '@/lib/fileAnalysis'
 import { convertResume } from '@/lib/cv/convert'
 
 // Server side of the live map search. Signed-in users only.
+// Searches a self-made profile can run per day (KS Tech's own search credits are shared by everyone)
+const DAILY = { gmaps: 30, email: 120, analyze: 10, convert: 10, jobTargets: 20 }
 export const maxDuration = 60
 export const dynamic = 'force-dynamic'
 
@@ -17,6 +19,12 @@ export async function POST(request) {
 
   let body
   try { body = await request.json() } catch { return NextResponse.json({ error: 'Bad request.' }, { status: 400 }) }
+
+  if (Object.hasOwn(DAILY, String(body.action))) {
+    // 0 for KS Tech and demo logins; before the profile SQL is run the function is missing and nothing is limited
+    const { data: used } = await supabase.rpc('count_usage', { p_kind: body.action })
+    if (Number(used) > DAILY[body.action]) return NextResponse.json({ error: 'Daily limit reached for your profile. It starts again tomorrow.' }, { status: 429 })
+  }
 
   try {
     if (body.action === 'geocode') {

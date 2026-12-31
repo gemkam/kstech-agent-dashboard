@@ -17,7 +17,7 @@ export default async function AdminPage() {
 
   const [{ data: profiles }, { data: clients }] = await Promise.all([
     supabase.from('profiles').select('user_id, email, role, client_id, created_at').order('created_at'),
-    supabase.from('clients').select('id, name, slug, is_demo, demo_kind').order('is_demo').order('name'),
+    supabase.from('clients').select('*').order('is_demo').order('name'),
   ])
 
   return (
@@ -39,7 +39,7 @@ export default async function AdminPage() {
         <section className="panel">
           <h2>Users</h2>
           <p className="muted">
-            Create logins in Supabase (Authentication, Users, Add user). They appear here; then link each one to a company.
+            People who tap Create profile on the login page appear here by themselves with their own company. To switch someone off, choose No company and Save. For your own clients, create the login in Supabase, then link it to a company here.
           </p>
           {(profiles || []).length === 0 ? (
             <p className="empty">No users yet.</p>
@@ -57,7 +57,7 @@ export default async function AdminPage() {
                     <select name="client_id" defaultValue={p.client_id || ''} aria-label={`Company for ${p.email}`}>
                       <option value="">No company</option>
                       {(clients || []).map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
+                        <option key={c.id} value={c.id}>{c.name}{c.owner_id ? ' (own profile)' : ''}</option>
                       ))}
                     </select>
                     <button className="btn btn-primary" type="submit">Save</button>
@@ -71,7 +71,7 @@ export default async function AdminPage() {
         <section className="panel">
           <h2>Companies</h2>
           <ul className="plain-list">
-            {(clients || []).map((c) => (
+            {(clients || []).filter((c) => !c.owner_id && !c.visitor).map((c) => (
               <li key={c.id}>
                 <Link href={`/dashboard?client=${c.slug}`}>
                   {c.is_demo ? `Demo: ${DEMO_LABEL[c.demo_kind] || 'Lead generation'}` : c.name}

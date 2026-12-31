@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import InstallApp from '@/app/InstallApp'
+import { MyEmail, MyProfile } from './MyProfile'
 import { emailMatch } from '@/lib/emailMatch'
 import { AUDIENCES, BUYER_TYPES, MAX_TYPES, PER_TYPE, PER_TYPE_OPTIONS, IT_SERVICES, mergeTargets } from '@/lib/liveSearch'
 import { estimateSize, PORTFOLIO_SIZES } from '@/lib/companySize'
@@ -13,6 +14,12 @@ import { targetsForRole } from '@/lib/roleTargets'
 const OWNER_NAME = 'Kamran Zia Siddiquee'
 const OWNER_PHONE = '+968 9731 2049'
 const OWNER_LOCATION = 'Al Khuwair, Muscat, Oman'
+// Who this dashboard sends as: null = KS Tech (Kamran), else the person who made this profile
+const OwnerCtx = createContext(null)
+function useMe() {
+  const o = useContext(OwnerCtx)
+  return { own: Boolean(o), name: o ? o.name : OWNER_NAME, phone: o ? o.phone : OWNER_PHONE, location: o ? o.location : OWNER_LOCATION }
+}
 import { FORMATS as CV_FORMATS } from '@/lib/cv/formats'
 import { isResumeMsg } from '@/lib/msgKind'
 import {
@@ -290,8 +297,12 @@ function getDemoStep(leads, outreach) {
   return 2
 }
 
-export default function Dashboard({
-  isAdmin, userEmail, clients, demoClients = [], client, leads: allLeads, outreach: allOutreach, followups: allFollowups,
+export default function Dashboard(props) {
+  return <OwnerCtx.Provider value={props.owner || null}><DashboardView {...props} /></OwnerCtx.Provider>
+}
+
+function DashboardView({
+  owner = null, isAdmin, userEmail, clients, demoClients = [], client, leads: allLeads, outreach: allOutreach, followups: allFollowups,
   visitCounts, today, latestRun, events, sentTotal, firstSentAt, mailbox,
 }) {
   const router = useRouter()
@@ -500,7 +511,7 @@ export default function Dashboard({
       const seenKeys = new Set(seen.keys || [])
       const seenEmails = new Set(seen.emails || [])
       const usedEmail = (e) => Boolean(e) && seenEmails.has(String(e).trim().toLowerCase())
-      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)) && !usedEmail(b.email) && phoneOk(b.phone) && phoneOk(b.whatsapp) && !lib.neverShow(b))
+      const fresh = (list) => list.filter((b) => !seenKeys.has(lib.nameKey(b.name)) && !usedEmail(b.email) && phoneOk(b.phone) && phoneOk(b.whatsapp) && (owner || !lib.neverShow(b)))
       const PER = q.per || lib.PER_TYPE
       const MIN_LEADS = q.targets ? q.targets.length * PER : leadsWanted
       const enough = (list) => (q.targets ? lib.pickPerType(list, PER).length : list.length) >= MIN_LEADS
@@ -626,7 +637,7 @@ export default function Dashboard({
           if (r?.email && usedEmail(r.email)) { b.repeat = true }
           else if (r?.email) { b.email = r.email; b.emailFrom = r.from || null; b.emailHow = r.how || null; b.contact = r.contact || null }
           if (r?.website && !b.website) b.website = r.website
-        } catch { /* keep going */ }
+        } catch (e) { if (/Daily limit/.test(String(e?.message))) setRadiusNote(e.message) }
         b.checked = true
       }
 
@@ -858,8 +869,10 @@ export default function Dashboard({
     window.scrollTo(0, 0)
   }
 
+  const ownMail = useMailReady(Boolean(owner))
+
   // ---------- building blocks, shared by the demo page and the tabbed app ----------
-  const companyPicker = isAdmin ? (
+  const companyPicker = isAdmin && !owner ? (
     <label className="client-switch">
       <span className="sr-only">Viewing company</span>
       <select defaultValue={client.slug} onChange={(e) => {
@@ -928,7 +941,7 @@ export default function Dashboard({
       onSaved={() => router.refresh()} />
   )
 
-  const setupBanner = !isDemo && !setup.complete && (
+  const setupBanner = owner ? <MyEmail compact mail={ownMail} onChanged={reloadMail} /> : !isDemo && !setup.complete && (
     <button type="button" className="setup-banner" role="status" onClick={() => goTab('settings')}>
       <span className="setup-banner-dot" aria-hidden="true" />
       <span>
@@ -1025,7 +1038,7 @@ export default function Dashboard({
     </section>
   )
 
-  const mailboxPanel = <MailboxPanel key={`mb-${client.id}`} clientId={client.id} mailbox={mailbox} isAdmin={isAdmin} isDemo={isDemo} />
+  const mailboxPanel = owner ? null : <MailboxPanel key={`mb-${client.id}`} clientId={client.id} mailbox={mailbox} isAdmin={isAdmin} isDemo={isDemo} />
 
   const followupsPanel = show(5) && (
     <section className="panel" aria-label="Follow-ups due">
@@ -1335,13 +1348,15 @@ export default function Dashboard({
                 <p className="muted small">Choose light or dark. It is remembered on this device.</p>
                 <div className="settings-row"><ThemeToggle labeled /></div>
               </section>
-              {isAdmin && !isDemo && <EmailAccounts />}
+              {owner && <MyProfile owner={owner} niches={AUDIENCE_NAMES} />}
+              {owner && <MyEmail mail={ownMail} onChanged={reloadMail} />}
+              {isAdmin && !owner && !isDemo && <EmailAccounts />}
               {mailboxPanel}
               <section className="panel">
                 <h2>Account</h2>
                 <div className="settings-row">
-                  {isAdmin && <AddCompany />}
-                  {isAdmin && <Link href="/admin" className="btn btn-ghost">Users</Link>}
+                  {isAdmin && !owner && <AddCompany />}
+                  {isAdmin && !owner && <Link href="/admin" className="btn btn-ghost">Users</Link>}
                   <Link href="/account" className="btn btn-ghost">Change password</Link>
                   <form action={signOut}>
                     <button className="btn btn-ghost" type="submit">Sign out</button>
@@ -2588,7 +2603,7 @@ function DraftCard({ o, lead, onOpen }) {
 // The company's own sending mailbox: emails always open in this Gmail account, never a personal one
 const SEND_FROM = process.env.NEXT_PUBLIC_SEND_FROM || 'kzstech000@gmail.com'
 const onPhone = () => typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-function mailtoLink(lead, o) {
+function mailtoLink(lead, o, from) {
   // phones: open a new message in the mail app (choose kzstech000 in From); computers: Gmail compose in that account
   if (onPhone()) {
     const p = []
@@ -2596,7 +2611,7 @@ function mailtoLink(lead, o) {
     if (o.message_draft) p.push(`body=${encodeURIComponent(o.message_draft)}`)
     return `mailto:${lead?.email || ''}${p.length ? '?' + p.join('&') : ''}`
   }
-  const q = new URLSearchParams({ authuser: SEND_FROM, view: 'cm', fs: '1', to: lead?.email || '' })
+  const q = new URLSearchParams({ authuser: from || SEND_FROM, view: 'cm', fs: '1', to: lead?.email || '' })
   if (o.subject) q.set('su', o.subject)
   if (o.message_draft) q.set('body', o.message_draft)
   return `https://mail.google.com/mail/?${q.toString()}`
@@ -2868,10 +2883,17 @@ function Candidates({ client }) {
 // Fixed: portfolio / company emails go from the company Gmail, resume emails from the personal Gmail
 const COMPANY_FROM = 'kzstech000@gmail.com'
 const RESUME_FROM = 'gemkam@gmail.com'
-const fromFor = (kind) => (kind === 'resume' ? RESUME_FROM : COMPANY_FROM)
-function accountFor(accounts, kind) {
+const ksFrom = (kind) => (kind === 'resume' ? RESUME_FROM : COMPANY_FROM)
+function accountFor(accounts, kind, own = false) {
   const want = kind === 'resume' ? 'resume' : 'company'
-  return accounts.find((a) => a.email === fromFor(kind)) || accounts.find((a) => a.purpose === want) || null
+  if (own) return accounts.find((a) => a.purpose === want) || accounts.find((a) => a.purpose === 'any') || accounts[0] || null
+  return accounts.find((a) => a.email === ksFrom(kind)) || accounts.find((a) => a.purpose === want) || null
+}
+// The address emails go from, for whoever is signed in
+function useFrom() {
+  const { own } = useMe()
+  const mail = useMailReady(own)
+  return (kind) => (own ? accountFor(mail?.accounts || [], kind, true)?.email || 'your email (not connected yet)' : ksFrom(kind))
 }
 const PURPOSE_LABEL = { company: 'Company emails (portfolio, offers)', resume: 'Resume emails (job applications)', any: 'Any email' }
 const MAIL_PROVIDERS = [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail / Microsoft 365'], ['yahoo', 'Yahoo'], ['zoho', 'Zoho'], ['other', 'Other (company email)']]
@@ -2977,16 +2999,18 @@ function EmailAccounts() {
 }
 
 function ApprovedRow({ o, lead, isAdmin, bulk }) {
+  const { own } = useMe()
+  const fromFor = useFrom()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState('')
   const [opened, setOpened] = useState(false)
   const mail = useMailReady(isAdmin)
-  const direct = isAdmin && mail?.ready && o.channel === 'email' && lead?.email && accountFor(mail?.accounts || [], o.file_kind)
+  const direct = isAdmin && mail?.ready && o.channel === 'email' && lead?.email && accountFor(mail?.accounts || [], o.file_kind, own)
   const accounts = mail?.accounts || []
   const [from, setFrom] = useState('')
   // kzstech000@gmail.com first, unless another account was picked on purpose
   // resume emails go from the account set for resumes, company emails from the company account
-  useEffect(() => { setFrom(accountFor(accounts, o.file_kind)?.id || '') }, [mail, o.file_kind])
+  useEffect(() => { setFrom(accountFor(accounts, o.file_kind, own)?.id || '') }, [mail, o.file_kind])
   const fromEmail = accounts.find((a) => a.id === from)?.email
   const [showMail, setShowMail] = useState(false)
 
@@ -3011,7 +3035,7 @@ function ApprovedRow({ o, lead, isAdmin, bulk }) {
         {o.attachment_name && <span className="draft-attach">📎 Attached: {o.attachment_name}</span>}
         {o.channel === 'email' && (o.candidate_id
           ? <span className="sub">Sends from the candidate's own Gmail{o.sender_name ? ` (${o.sender_name})` : ''}</span>
-          : <span className="sub">Sends from {fromFor(o.file_kind)}{isAdmin && mail && !accountFor(accounts, o.file_kind) ? ' (add it in Settings > Email accounts first)' : ''}</span>)}
+          : <span className="sub">Sends from {fromFor(o.file_kind)}{isAdmin && mail && !accountFor(accounts, o.file_kind, own) ? ' (add it in Settings > Email accounts first)' : ''}</span>)}
         {o.channel === 'email' && <button type="button" className="link-btn small" onClick={() => setShowMail(!showMail)}>{showMail ? 'Hide email' : 'View email before sending'}</button>}
       </span>
       <span className="approved-actions">
@@ -3032,7 +3056,7 @@ function ApprovedRow({ o, lead, isAdmin, bulk }) {
                 Download file
               </a>
             )}
-            <a className="btn btn-quiet" href={mailtoLink(lead, o)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
+            <a className="btn btn-quiet" href={mailtoLink(lead, o, own ? accountFor(accounts, o.file_kind, true)?.email : null)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
               Open in mail app
             </a>
           </>
@@ -3345,6 +3369,7 @@ function ResultButtons({ lead }) {
 }
 
 function DraftForm({ lead }) {
+  const me = useMe()
   const hasPhone = Boolean(lead.whatsapp || lead.phone)
   const [open, setOpen] = useState(false)
   const [channel, setChannel] = useState(lead.email ? 'email' : hasPhone ? 'whatsapp' : 'email')
@@ -3388,7 +3413,7 @@ function DraftForm({ lead }) {
             <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" maxLength={200} />
           )}
           <textarea rows={7} value={message} onChange={(e) => setMessage(e.target.value)} aria-label="Message"
-            dir={RTL.includes(language) ? 'rtl' : undefined} placeholder="Good day. I'm Kamran Zia Siddiquee, owner of KS TECH LLC..." />
+            dir={RTL.includes(language) ? 'rtl' : undefined} placeholder={me.own ? `Good day. I'm ${me.name}...` : "Good day. I'm Kamran Zia Siddiquee, owner of KS TECH LLC..."} />
           {channel === 'email' && !lead.email && <p className="muted small">This lead has no email address yet. Add it before sending.</p>}
           {channel === 'whatsapp' && !hasPhone && <p className="muted small">This lead has no phone number yet.</p>}
           <div className="edit-actions">
@@ -3675,6 +3700,8 @@ async function analyzeUpload(a, country = DEFAULT_COUNTRY) {
 }
 
 function PortfolioBox({ client, attachment, onChange, disabled, area, km, searching, onStop, onPick, files = {}, kind = 'resume', onKind, country = DEFAULT_COUNTRY }) {
+  const me = useMe()
+  const fromFor = useFrom()
   const [analyzing, setAnalyzing] = useState(false)
   const [roleBusy, setRoleBusy] = useState(false)
   const [converting, setConverting] = useState(false)
@@ -3706,7 +3733,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
     setMsg('Back to your original resume.')
   }
   // whose CV: your own resume or one of the candidates (Settings > Candidates)
-  const cands = useCandidates(!client?.is_demo)
+  const cands = useCandidates(!client?.is_demo && !me.own)
   const candList = cands?.candidates || []
   const selfKey = `kst-file-${client?.id}-resume-self`
   // My resumes: every resume you upload is kept here; pick one and its job titles, companies and letters follow it
@@ -3756,9 +3783,9 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       if (r.error) { onChange({ ...a, analysis: { error: r.error, targets: [] } }) }
       else {
         const analysis = { niche: r.niche, summary: r.summary, how: r.how, targets: r.targets,
-          person: a.candidateName || OWNER_NAME, headline: r.headline, highlights: r.highlights || [],
+          person: a.candidateName || (a.kind === 'resume' || !me.own ? me.name : client.name), headline: r.headline, highlights: r.highlights || [],
           // own resume: name, mobile and location are always Kamran's; candidates keep what their resume says
-          phone: a.candidateId ? (r.phone || '') : OWNER_PHONE, location: a.candidateId ? (r.location || '') : OWNER_LOCATION,
+          phone: a.candidateId ? (r.phone || '') : me.phone, location: a.candidateId ? (r.location || '') : me.location,
           cvStyle: r.cvStyle || '', cvType: r.cvType || '', fixes: r.fixes || [], forCountry: r.forCountry || country, roles: r.roles || [] }
         // no job title picked yet: start with the one at the top of the resume (its headline),
         // so the company types fit the resume instead of "Any"
@@ -3814,8 +3841,8 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
   // older saved resumes: make sure your own resume always signs off with your fixed details
   useEffect(() => {
     if (attachment?.kind !== 'resume' || attachment.candidateId || !an || an.error) return
-    if (an.person !== OWNER_NAME || an.phone !== OWNER_PHONE || an.location !== OWNER_LOCATION)
-      onChange({ ...attachment, analysis: { ...an, person: OWNER_NAME, phone: OWNER_PHONE, location: OWNER_LOCATION } })
+    if (an.person !== me.name || an.phone !== me.phone || an.location !== me.location)
+      onChange({ ...attachment, analysis: { ...an, person: me.name, phone: me.phone, location: me.location } })
   }, [attachment?.url, an?.person, an?.phone, an?.location]) // eslint-disable-line react-hooks/exhaustive-deps
   const targets = an?.targets || []
   const setTargets = (list) => onChange({ ...attachment, analysis: { ...(an || {}), targets: list } })
@@ -4019,7 +4046,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 {attachment.kind === 'portfolio' ? (() => {
                   const table = an.niche === 'IT and CCTV' ? IT_SERVICES : Object.fromEntries(Object.entries(AUDIENCES).map(([k, v]) => [k, v.map(([t, w]) => [t, w])]))
                   const options = Object.keys(table)
-                  const picked = an.services?.length ? an.services : (an.niche === 'IT and CCTV' ? ['IT support and AMC', 'Networking and Wi-Fi', 'CCTV and security'] : [an.niche].filter((x) => options.includes(x)))
+                  const picked = an.services?.length ? an.services : (an.niche === 'IT and CCTV' && !me.own ? ['IT support and AMC', 'Networking and Wi-Fi', 'CCTV and security'] : [an.niche].filter((x) => options.includes(x)))
                   const toggle = (sv) => {
                     const next = picked.includes(sv) ? picked.filter((x) => x !== sv) : [...picked, sv]
                     if (!next.length) return
@@ -4043,7 +4070,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
                 {attachment.kind === 'resume' && (() => {
                   // job titles read from the resume; picking one sets the companies and the position in every letter
                   // job titles from the resume; if none were read, the usual titles for this field (and any you type)
-                  const DEFAULT_ROLES = ['IT Support Specialist', 'IT Operations Manager', 'Network Engineer', 'Network Administrator', 'System Administrator', 'IT Infrastructure Specialist', 'Business Analyst', 'Project Manager', 'Program Manager', 'IT Trainer', 'AI Engineer', 'AI Developer', 'AI-Assisted Developer', 'RAG / LLM Application Developer', 'Web Application Developer']
+                  const DEFAULT_ROLES = me.own ? [] : ['IT Support Specialist', 'IT Operations Manager', 'Network Engineer', 'Network Administrator', 'System Administrator', 'IT Infrastructure Specialist', 'Business Analyst', 'Project Manager', 'Program Manager', 'IT Trainer', 'AI Engineer', 'AI Developer', 'AI-Assisted Developer', 'RAG / LLM Application Developer', 'Web Application Developer']
                   const roles = [...new Set([...(an.roles?.length ? an.roles : DEFAULT_ROLES), ...(attachment.role ? [attachment.role] : [])])]
                   const pickRole = async (r) => {
                     const base = an.allTargets || targets
@@ -4154,7 +4181,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
       {attachment && an && !an.error && !(attachment.kind === 'resume' && !attachment.candidateId) && (
         <label className="audience-pick">
           <span className="sub">{attachment.kind === 'resume' ? 'Name used in the emails' : 'Company name used in the emails'}</span>
-          <input defaultValue={(attachment.kind === 'resume' && !attachment.candidateId ? OWNER_NAME : an.person) || ''} key={`${attachment.url}-${an.person || ''}`} disabled={disabled} maxLength={80}
+          <input defaultValue={(attachment.kind === 'resume' && !attachment.candidateId ? me.name : an.person) || ''} key={`${attachment.url}-${an.person || ''}`} disabled={disabled} maxLength={80}
             placeholder={attachment.kind === 'resume' ? 'Full name as on the resume' : 'Company name'}
             onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.person || '')) onChange({ ...attachment, analysis: { ...an, person: v } }) }} />
         </label>
@@ -4164,7 +4191,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           <label className="audience-pick">
             <span className="sub">How you introduce yourself ("I am ...")</span>
             <input defaultValue={an.headline || ''} key={`${attachment.url}-hd-${an.headline || ''}`} disabled={disabled} maxLength={120}
-              placeholder="e.g. IT Operations professional with 17 years of experience at UTAS Muscat"
+              placeholder={me.own ? 'e.g. accountant with 8 years of experience' : 'e.g. IT Operations professional with 17 years of experience at UTAS Muscat'}
               onBlur={(e) => { const v = e.target.value.trim(); if (v !== (an.headline || '')) onChange({ ...attachment, analysis: { ...an, headline: v } }) }} />
           </label>
           {attachment.candidateId ? (
@@ -4183,7 +4210,7 @@ function PortfolioBox({ client, attachment, onChange, disabled, area, km, search
           </label>
             </>
           ) : (
-            <p className="sub">Signed off as: <strong>{OWNER_NAME}</strong>, {OWNER_PHONE}, {OWNER_LOCATION}</p>
+            <p className="sub">Signed off as: <strong>{me.name}</strong>, {[me.phone, me.location].filter(Boolean).join(', ')}{me.own ? ' (change it in Settings > My profile)' : ''}</p>
           )}
           <p className="sub">Each resume email is a cover letter ending with: Best regards, full name, mobile number and location.</p>
         </>
@@ -4872,6 +4899,7 @@ function MailboxPanel({ clientId, mailbox, isAdmin, isDemo }) {
 
 
 function EmailScreen({ mode, lead, leadOutreach, drafts, leadById, isDemo, demoStep, clientId, kind, onClose, onRefresh }) {
+  const fromFor = useFrom()
   const FROM_DEMO = DEMO_FROM[kind] || DEMO_FROM.leadgen
   const leadDrafts = leadOutreach.filter((o) => o.status === 'draft')
   const [lang, setLang] = useState(leadDrafts.find((o) => (o.language || 'en') === 'en') ? 'en' : leadDrafts[0]?.language || 'en')

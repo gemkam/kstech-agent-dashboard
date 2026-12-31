@@ -27,8 +27,8 @@ export default async function DashboardPage({ searchParams }) {
   let client = null
 
   if (isAdmin) {
-    const { data } = await supabase.from('clients').select('id, name, slug, is_demo, demo_kind, description, search_radius_km, services, base_area, share_demo, niche').order('name')
-    clients = (data || []).filter((c) => !c.share_demo)
+    const { data } = await supabase.from('clients').select('*').order('name')
+    clients = (data || []).filter((c) => !c.share_demo && !c.owner_id) // people's own profiles stay private
     client =
       clients.find((c) => c.slug === searchParams?.client) ||
       clients.find((c) => c.slug === 'kstech') ||
@@ -36,11 +36,14 @@ export default async function DashboardPage({ searchParams }) {
   } else if (profile.client_id) {
     const { data } = await supabase
       .from('clients')
-      .select('id, name, slug, is_demo, demo_kind, description, search_radius_km, services, base_area, share_demo, niche')
+      .select('*')
       .eq('id', profile.client_id)
       .single()
     client = data
   }
+
+  // someone who made their own profile: full control of it, and only of it
+  const isOwner = !isAdmin && Boolean(client?.owner_id) && client.owner_id === user.id
 
   if (!client) {
     return <Notice title="No company linked to your account" text="KS Tech will link your account to your company shortly. Contact +968 9731 2049 if this takes long." />
@@ -111,7 +114,8 @@ export default async function DashboardPage({ searchParams }) {
   return (
     <Dashboard
       key={client.id}
-      isAdmin={isAdmin}
+      isAdmin={isAdmin || isOwner}
+      owner={isOwner ? { name: client.owner_name || client.name, phone: client.owner_phone || '', location: client.owner_location || client.base_area || '', company: client.name, niche: client.niche || '' } : null}
       demoClients={demoClients}
       userEmail={profile.email || user.email}
       clients={clients}
