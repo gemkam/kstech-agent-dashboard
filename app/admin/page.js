@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
-import { updateProfile, addClient, signOut } from '../actions'
+import { updateProfile, addClient } from '../actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +29,7 @@ export default async function AdminPage() {
         </div>
         <div className="topbar-right">
           <Link href="/dashboard" className="btn btn-ghost">Dashboard</Link>
-          <form action={signOut}>
+          <form action="/auth/signout" method="post">
             <button className="btn btn-ghost" type="submit">Sign out</button>
           </form>
         </div>

@@ -33,7 +33,6 @@ import {
   addCompany,
   clearLeads,
   updateLead,
-  signOut,
   reviewOutreach,
   rescueToResume,
   markSent,
@@ -1190,7 +1189,7 @@ function DashboardView({
           <div className="topbar-right">
             {companyPicker}
             <ThemeToggle />
-            <form action={signOut}>
+            <form action="/auth/signout" method="post">
               <button className="btn btn-ghost" type="submit" title={userEmail}>Sign out</button>
             </form>
           </div>
@@ -1276,7 +1275,7 @@ function DashboardView({
         <nav className="nav">{navItems('nav-item')}</nav>
         <div className="side-foot">
           <ThemeToggle labeled />
-          <form action={signOut}>
+          <form action="/auth/signout" method="post">
             <button className="nav-item" type="submit" title={userEmail}>
               <NavIcon name="out" /><span className="nav-label">Sign out</span>
             </button>
@@ -1304,7 +1303,7 @@ function DashboardView({
         <main className="content">
           <div className="mobile-only mobile-company mobile-company-row">
             {companyPicker}
-            <form action={signOut}>
+            <form action="/auth/signout" method="post">
               <button className="btn btn-ghost btn-signout" type="submit" title={userEmail}>Sign out</button>
             </form>
           </div>
@@ -1358,7 +1357,7 @@ function DashboardView({
                   {isAdmin && !owner && <AddCompany />}
                   {isAdmin && !owner && <Link href="/admin" className="btn btn-ghost">Users</Link>}
                   <Link href="/account" className="btn btn-ghost">Change password</Link>
-                  <form action={signOut}>
+                  <form action="/auth/signout" method="post">
                     <button className="btn btn-ghost" type="submit">Sign out</button>
                   </form>
                 </div>
